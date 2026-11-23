@@ -1,4 +1,6 @@
 uptime
+meminfo
+cpu
 hello
 *.o
 *.a
