@@ -59,5 +59,10 @@ int main(void){
 
     double usage = (double)(d_total - d_idle) * 100.0 / (double)d_total;
     printf("CPU usage: %.1f%%\n", usage);
+
+    // printf("a.total=%llu b.total=%llu a.idle=%llu b.idle=%llu\n", 
+    //                             a.total, b.total, a.idle, b.idle);
+    // printf("d_total=%llu d_idle=%llu\n", d_total, d_idle);
+ 
     return 0;
 }

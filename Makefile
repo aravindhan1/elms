@@ -13,8 +13,6 @@ cpu: cpu.c
 	$(CC) $(CFLAGS) -o $@ $<
 
 clean:
-	rm -f uptime
-	rm -f meminfo
-	rm -f cpu
+	rm -f uptime meminfo cpu
 
 .PHONY: all clean
