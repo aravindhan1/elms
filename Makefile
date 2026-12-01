@@ -1,18 +1,24 @@
-CC	= gcc
-CFLAGS	= -g -Wall -Wextra -Werror
+CC      = gcc
+AR      = ar
+CFLAGS  = -g -Wall -Wextra -Werror -std=gnu11 -Icore/system
+BUILD   = build
+LIB_SYS = $(BUILD)/libelms_system.a
 
-all: uptime meminfo cpu
+all: $(LIB_SYS) $(BUILD)/sysmon
 
-uptime: uptime.c
-	$(CC) $(CFLAGS) -o $@ $<
+$(BUILD):
+	mkdir -p $(BUILD)
 
-meminfo: meminfo.c
-	$(CC) $(CFLAGS) -o $@ $<
+$(BUILD)/elms_system.o: core/system/elms_system.c core/system/elms_system.h | $(BUILD)
+	$(CC) $(CFLAGS) -c -o $@ $<
 
-cpu: cpu.c
-	$(CC) $(CFLAGS) -o $@ $<
+$(LIB_SYS): $(BUILD)/elms_system.o
+	$(AR) rcs $@ $^
+
+$(BUILD)/sysmon: tools/sysmon.c $(LIB_SYS)
+	$(CC) $(CFLAGS) -o $@ tools/sysmon.c -L$(BUILD) -lelms_system
 
 clean:
-	rm -f uptime meminfo cpu
+	rm -rf $(BUILD)
 
 .PHONY: all clean
