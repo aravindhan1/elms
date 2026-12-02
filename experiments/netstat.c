@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 /* Read one unsigned number from /sys/class/net/<ifname>/<file>. */
 static int read_net_u64(const char *ifname, const char *file,
@@ -47,23 +48,36 @@ int main(int argc, char *argv[])
     const char *ifname = argv[1];
 
     char state[32], mac[32];
-    unsigned long long rx, tx;
+    unsigned long long rx1, tx1, rx2, tx2;
 
     if (read_net_str(ifname, "operstate", state, sizeof(state)) != 0) {
         fprintf(stderr, "cannot read state of '%s' (wrong name?)\n", ifname);
         return 1;
     }
     if (read_net_str(ifname, "address", mac, sizeof(mac)) != 0 ||
-        read_net_u64(ifname, "statistics/rx_bytes", &rx) != 0 ||
-        read_net_u64(ifname, "statistics/tx_bytes", &tx) != 0) {
+        read_net_u64(ifname, "statistics/rx_bytes", &rx1) != 0 ||
+        read_net_u64(ifname, "statistics/tx_bytes", &tx1) != 0) {
         fprintf(stderr, "failed to read counters for '%s'\n", ifname);
         return 1;
     }
 
+    sleep(1);
+
+    if (read_net_u64(ifname, "statistics/rx_bytes", &rx2) != 0 ||
+        read_net_u64(ifname, "statistics/tx_bytes", &tx2) != 0) {
+        fprintf(stderr, "failed to read second counters for '%s'\n", ifname);
+        return 1;
+    }
+
+    double rx_kbps = (double)(rx2 - rx1) / 1024.0;
+    double tx_kbps = (double)(tx2 - tx1) / 1024.0;
+
     printf("Interface: %s\n", ifname);
     printf("State:     %s\n", state);
     printf("MAC:       %s\n", mac);
-    printf("RX:        %.2f MB\n", (double)rx / (1024.0 * 1024.0));
-    printf("TX:        %.2f MB\n", (double)tx / (1024.0 * 1024.0));
+    printf("RX Total:  %.2f MB  (Speed: %.2f KB/s)\n",
+           (double)rx2 / (1024.0 * 1024.0), rx_kbps);
+    printf("TX Total:  %.2f MB  (Speed: %.2f KB/s)\n",
+           (double)tx2 / (1024.0 * 1024.0), tx_kbps);
     return 0;
 }
