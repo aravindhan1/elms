@@ -18,7 +18,8 @@ int main(void)
     struct sockaddr_nl addr;
     memset(&addr, 0, sizeof(addr));
     addr.nl_family = AF_NETLINK;
-    addr.nl_groups = RTMGRP_LINK;          /* subscribe to link events */
+    /* Subscribe to both link changes AND IPv4 address changes */
+    addr.nl_groups = RTMGRP_LINK | RTMGRP_IPV4_IFADDR;
 
     if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
         perror("bind");
@@ -26,7 +27,7 @@ int main(void)
         return 1;
     }
 
-    printf("Waiting for link events (Ctrl+C to quit)...\n");
+    printf("Waiting for link and IPv4 address events (Ctrl+C to quit)...\n");
 
     char buf[8192];
     for (;;) {
@@ -42,20 +43,31 @@ int main(void)
         struct nlmsghdr *nh = (struct nlmsghdr *)buf;
 
         for (; NLMSG_OK(nh, len); nh = NLMSG_NEXT(nh, len)) {
-            if (nh->nlmsg_type != RTM_NEWLINK && nh->nlmsg_type != RTM_DELLINK)
-                continue;
+            if (nh->nlmsg_type == RTM_NEWLINK || nh->nlmsg_type == RTM_DELLINK) {
+                struct ifinfomsg *ifi = NLMSG_DATA(nh);
 
-            struct ifinfomsg *ifi = NLMSG_DATA(nh);
+                char name[IF_NAMESIZE];
+                if (if_indextoname((unsigned int)ifi->ifi_index, name) == NULL)
+                    snprintf(name, sizeof(name), "index-%d", ifi->ifi_index);
 
-            char name[IF_NAMESIZE];
-            if (if_indextoname((unsigned int)ifi->ifi_index, name) == NULL)
-                snprintf(name, sizeof(name), "index-%d", ifi->ifi_index);
+                printf("%-8s %-12s %-5s %s\n",
+                       (nh->nlmsg_type == RTM_NEWLINK) ? "NEWLINK" : "DELLINK",
+                       name,
+                       (ifi->ifi_flags & IFF_UP)      ? "UP"      : "DOWN",
+                       (ifi->ifi_flags & IFF_RUNNING) ? "RUNNING" : "NO-LINK");
+            } else if (nh->nlmsg_type == RTM_NEWADDR || nh->nlmsg_type == RTM_DELADDR) {
+                struct ifaddrmsg *ifa = NLMSG_DATA(nh);
 
-            printf("%-8s %-12s %-5s %s\n",
-                   (nh->nlmsg_type == RTM_NEWLINK) ? "NEWLINK" : "DELLINK",
-                   name,
-                   (ifi->ifi_flags & IFF_UP)      ? "UP"      : "DOWN",
-                   (ifi->ifi_flags & IFF_RUNNING) ? "RUNNING" : "NO-LINK");
+                char name[IF_NAMESIZE];
+                if (if_indextoname(ifa->ifa_index, name) == NULL)
+                    snprintf(name, sizeof(name), "index-%u", ifa->ifa_index);
+
+                printf("%-8s %-12s IPv4 address %s (/%u)\n",
+                       (nh->nlmsg_type == RTM_NEWADDR) ? "NEWADDR" : "DELADDR",
+                       name,
+                       (nh->nlmsg_type == RTM_NEWADDR) ? "added" : "removed",
+                       ifa->ifa_prefixlen);
+            }
         }
     }
 
