@@ -69,6 +69,8 @@ int main(int argc, char *argv[])
         return 1;
     printf("supervisor: started %s as pid %d\n", argv[1], child);
 
+    int restarts = 0;
+
     while (!g_stop && child > 0) {
         sleep(1);                           /* a signal wakes this early */
 
@@ -80,8 +82,21 @@ int main(int argc, char *argv[])
         pid_t r;
         while ((r = waitpid(-1, &status, WNOHANG)) > 0) {
             report(r, status);
-            if (r == child)
-                child = -1;
+            if (r == child) {
+                int crashed = WIFSIGNALED(status) ||
+                              (WIFEXITED(status) && WEXITSTATUS(status) != 0);
+
+                if (crashed && restarts < 1) {
+                    restarts++;
+                    child = start_child(&argv[1]);
+                    if (child < 0)
+                        return 1;
+                    printf("supervisor: restart #%d (started %s as pid %d)\n",
+                           restarts, argv[1], child);
+                } else {
+                    child = -1;
+                }
+            }
         }
     }
 
