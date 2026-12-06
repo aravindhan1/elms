@@ -1,13 +1,13 @@
 CC       = gcc
 AR       = ar
-CFLAGS   = -g -Wall -Wextra -Werror -std=gnu11 -Icore/system -Icore/network -Icore/process
+CFLAGS   = -g -Wall -Wextra -Werror -std=gnu11 -Icore/system -Icore/network -Icore/process -Icore/service
 BUILD    = build
 
 LIB_SYS  = $(BUILD)/libelms_system.a
 LIB_NET  = $(BUILD)/libelms_network.a
 LIB_PROC = $(BUILD)/libelms_process.a
 
-all: $(LIB_SYS) $(LIB_NET) $(LIB_PROC) $(BUILD)/sysmon $(BUILD)/netmon $(BUILD)/appmon $(BUILD)/pslist
+all: $(LIB_SYS) $(LIB_NET) $(LIB_PROC) $(BUILD)/sysmon $(BUILD)/netmon $(BUILD)/appmon $(BUILD)/pslist $(BUILD)/svctl
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -21,13 +21,16 @@ $(BUILD)/elms_network.o: core/network/elms_network.c core/network/elms_network.h
 $(BUILD)/elms_process.o: core/process/elms_process.c core/process/elms_process.h | $(BUILD)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
+$(BUILD)/elms_service.o: core/service/elms_service.c core/service/elms_service.h | $(BUILD)
+	$(CC) $(CFLAGS) -c -o $@ $<
+
 $(LIB_SYS): $(BUILD)/elms_system.o
 	$(AR) rcs $@ $^
 
 $(LIB_NET): $(BUILD)/elms_network.o
 	$(AR) rcs $@ $^
 
-$(LIB_PROC): $(BUILD)/elms_process.o
+$(LIB_PROC): $(BUILD)/elms_process.o $(BUILD)/elms_service.o
 	$(AR) rcs $@ $^
 
 $(BUILD)/sysmon: tools/sysmon.c $(LIB_SYS)
@@ -41,6 +44,9 @@ $(BUILD)/appmon: tools/appmon.c $(LIB_PROC)
 
 $(BUILD)/pslist: tools/pslist.c $(LIB_PROC)
 	$(CC) $(CFLAGS) -o $@ tools/pslist.c -L$(BUILD) -lelms_process
+
+$(BUILD)/svctl: tools/svctl.c $(LIB_PROC)
+	$(CC) $(CFLAGS) -o $@ tools/svctl.c -L$(BUILD) -lelms_process
 
 clean:
 	rm -rf $(BUILD)
