@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "elms_proto.h"
+#include "elms_time.h"
 
 #define ELMS_CONN_OK       0
 #define ELMS_CONN_CLOSED   1        /* peer closed the connection cleanly */
@@ -21,8 +22,6 @@ typedef struct {
     size_t    out_off, out_len, out_cap;
     long long last_rx_ms;           /* for idle timeouts */
 } elms_conn_t;
-
-long long elms_now_ms(void);        /* monotonic clock */
 
 /* Takes ownership of fd (which should be non-blocking). Returns 0, or -1 on
  * bad arguments or out of memory (then the caller still owns fd). */

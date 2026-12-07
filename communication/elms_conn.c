@@ -9,13 +9,6 @@
 #include <time.h>
 #include <unistd.h>
 
-long long elms_now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 int elms_conn_init(elms_conn_t *c, int fd, size_t max_payload, size_t out_cap)
 {
     if (c == NULL || fd < 0 || max_payload > ELMS_PROTO_HARD_MAX_PAYLOAD ||

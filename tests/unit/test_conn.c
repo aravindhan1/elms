@@ -219,6 +219,33 @@ static void test_split_second_frame(void)
     elms_conn_close(&b);
 }
 
+static void test_room_zero_without_drain(void)
+{
+    int sv[2];
+    elms_conn_t b;
+    uint8_t wire[64];
+
+    make_pair(sv);
+    /* max_payload = 16 -> in_cap = 16 + 16 = 32 bytes */
+    CHECK(elms_conn_init(&b, sv[1], 16, 4096) == 0);
+
+    int n1 = elms_proto_encode(wire, sizeof(wire), ELMS_MSG_PING, 0, 1, NULL, 0);
+    int n2 = elms_proto_encode(wire + n1, sizeof(wire) - (size_t)n1,
+                               ELMS_MSG_PING, 0, 2, "abcdef", 6);
+    CHECK(n1 == 16 && n2 == 22);
+
+    /* Write 16-byte frame 1 + first 16 bytes of frame 2 = 32 bytes (fills in_cap) */
+    CHECK(write(sv[0], wire, 32) == 32);
+    CHECK(elms_conn_fill(&b) == ELMS_CONN_OK);
+    CHECK(b.in_len == b.in_cap);
+
+    /* Call fill again WITHOUT draining via elms_conn_next: must return OK, not CLOSED */
+    CHECK(elms_conn_fill(&b) == ELMS_CONN_OK);
+
+    close(sv[0]);
+    elms_conn_close(&b);
+}
+
 int main(void)
 {
     test_basic();
@@ -229,6 +256,7 @@ int main(void)
     test_slow_peer();
     test_out_cap_boundary();
     test_split_second_frame();
+    test_room_zero_without_drain();
 
     printf("%d checks, %d failed\n", g_run, g_fail);
     return g_fail != 0;

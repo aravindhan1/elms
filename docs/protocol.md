@@ -34,3 +34,8 @@
 * **Error policy:** `ELMS_PROTO_OK` (`0`) dispatches the message; `ELMS_PROTO_NEED_MORE` (`1`) waits for more bytes. Any negative result (`BAD_MAGIC`, `BAD_VERSION`, `BAD_TYPE`, `BAD_FLAGS`, `TOO_LARGE`, `BAD_CRC`, `BAD_ARG`) immediately closes the TCP connection with no stream resynchronization attempts.
 * **Agent incoming request limit (`max_payload`):** **4 KB (`4096` bytes)** — controller requests are small commands, protecting the Pi agent from memory exhaustion.
 * **Controller incoming response limit (`max_payload`):** **256 KB (`262144` bytes)** — fits full process/service lists while enforcing a strict bound below the **1 MiB** (`1048576` bytes) hard protocol ceiling.
+
+## Keepalive
+
+* The agent/server library answers `ELMS_MSG_PING` (`12`) directly with `ELMS_MSG_PONG` (`13`, `ELMS_FLAG_RESPONSE`, echoing `request_id` and payload) without passing keepalives to application callbacks.
+* The agent enforces a **30 s** (`30000` ms) idle timeout per client connection; a controller must send `PING` at least every **10 s** when otherwise idle.
