@@ -47,3 +47,9 @@
 * When the agent refuses a request, it responds with `ELMS_MSG_ERROR` (`11`), `ELMS_FLAG_RESPONSE`, and the matching `request_id`.
 * Asynchronous notifications from the agent use `ELMS_MSG_EVENT` (`10`) with `flags = 0` and `request_id = 0`.
 * A controller must discard any `ELMS_FLAG_RESPONSE` frame whose `request_id` does not match an active request (e.g., late replies to timed-out requests).
+
+## Section 6: Mutual TLS 1.3 & Session Authentication
+- All TCP traffic on port `5555` is wrapped in TLS 1.2/1.3 (`elms_tls`) with mutual X.509 certificate verification against `/etc/elms/certs/ca.crt`.
+- Immediately after the TLS handshake completes, the controller sends `ELMS_MSG_AUTH` (`{"token":"<64-hex>","client":"elms-cli"}`).
+- The agent verifies the token in constant time (`CRYPTO_memcmp`). Any non-`AUTH` request prior to authentication is rejected with `ELMS_MSG_ERROR` (`code: "unauthorized"`) and closed.
+- Privilege-separated service control (`SERVICE_ACTION`) is forwarded by the unprivileged `elms` daemon over `/run/elms/helper.sock` (`AF_UNIX`, `SOCK_SEQPACKET`, mode `0660`, `root:elms`) to `elms-helper`, which verifies `SO_PEERCRED` and `/etc/elms/agent.conf` allowlist rules before executing `systemctl` and writing `fsync`-backed JSONL records to `/var/log/elms/audit.log`.
