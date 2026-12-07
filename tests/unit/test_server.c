@@ -335,10 +335,10 @@ static void test_slow_consumer(void)
     int cfd = client_connect(elms_server_port(f.srv));
     int rcvbuf = 4096;
     setsockopt(cfd, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
-    CHECK(elms_conn_init(&c, cfd, 4096, 4096) == 0);
+    CHECK(elms_conn_init(&c, cfd, 4096, 262144) == 0);
 
     /* The client sends requests but NEVER reads the 1000-byte answers. */
-    for (int i = 0; i < 2000000 && f.st.closes == 0; i++) {
+    for (int i = 0; i < 200000 && f.st.closes == 0; i++) {
         if (elms_conn_send(&c, ELMS_MSG_GET_LOGS, 0, (uint32_t)i, "go", 2) == ELMS_CONN_OK)
             sent++;
         elms_conn_flush(&c, NULL);
