@@ -9,7 +9,6 @@ max_clients = 8
 [thresholds]
 cpu_warn = 80
 mem_warn = 80
-temp_warn = 75
 alert_samples = 5
 
 [disks]
