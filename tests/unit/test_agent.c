@@ -340,6 +340,88 @@ int main(void)
         (void)system(cmd);
     }
 
+
+    /* --- Pre-auth handshake exhaustion (8 stalled raw TCP sockets) + second AUTH + auth_timeout --- */
+    {
+        char tdir[64], cmd[256], ca[96], scrt[96], skey[96], ccrt[96], ckey[96], cfgs[1024];
+        int pself = (int)getpid();
+        snprintf(tdir, sizeof(tdir), "/tmp/elms_ag_exh_%d", pself);
+        snprintf(cmd, sizeof(cmd), "./scripts/gen-certs.sh %s 127.0.0.1 >/dev/null 2>&1", tdir);
+        CHECK(system(cmd) == 0);
+        snprintf(ca, sizeof(ca), "%s/ca.crt", tdir);
+        snprintf(scrt, sizeof(scrt), "%s/agent.crt", tdir);
+        snprintf(skey, sizeof(skey), "%s/agent.key", tdir);
+        snprintf(ccrt, sizeof(ccrt), "%s/cli.crt", tdir);
+        snprintf(ckey, sizeof(ckey), "%s/cli.key", tdir);
+
+        const char *tok = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
+        snprintf(cfgs, sizeof(cfgs),
+                 "[agent]\ndevice_id = EXH-PI\nbind = 127.0.0.1\nlisten_port = 5597\nmax_clients = 8\n"
+                 "[tls]\nenabled = yes\nca_cert = %s\ncert_file = %s\nkey_file = %s\nrequire_client_cert = yes\n"
+                 "[security]\nauth_token = %s\nauth_timeout_ms = 600\n",
+                 ca, scrt, skey, tok);
+
+        elms_config_t ecfg;
+        CHECK(elms_config_parse(cfgs, &ecfg, err, sizeof(err)) == 0);
+        ecfg.port = 0;
+        elms_agent_t *eag = elms_agent_create(&loop, &ecfg);
+        CHECK(eag != NULL);
+        int eport = elms_agent_port(eag);
+
+        /* Open 8 raw TCP connections that send nothing (stalled TLS handshake) */
+        int raw[8];
+        for (int i = 0; i < 8; i++) {
+            raw[i] = socket(AF_INET, SOCK_STREAM, 0);
+            struct sockaddr_in sa;
+            memset(&sa, 0, sizeof(sa));
+            sa.sin_family = AF_INET;
+            sa.sin_port = htons((uint16_t)eport);
+            inet_pton(AF_INET, "127.0.0.1", &sa.sin_addr);
+            CHECK(connect(raw[i], (struct sockaddr *)&sa, sizeof(sa)) == 0);
+        }
+
+        /* Drive loop past 3000ms handshake timeout so stalled slots are reclaimed */
+        for (int i = 0; i < 340; i++)
+            elms_loop_run_once(&loop, 10);
+        for (int i = 0; i < 8; i++)
+            close(raw[i]);
+
+        /* Legitimate client must now succeed and second AUTH must be rejected */
+        fflush(NULL);
+        pid_t cp = fork();
+        if (cp == 0) {
+            elms_link_cfg_t lc = { 0 };
+            lc.ip = "127.0.0.1";
+            lc.port = eport;
+            lc.tls_enabled = 1;
+            lc.ca_file = ca;
+            lc.cert_file = ccrt;
+            lc.key_file = ckey;
+            lc.auth_token = tok;
+            int retry = 0;
+            elms_link_t *lk = elms_link_create(&lc);
+            if (!lk || elms_link_ensure(lk, &retry) != ELMS_LINK_OK) _exit(51);
+            char resp[512];
+            uint32_t n = 0;
+            const char *au2 = "{\"token\":\"abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789\",\"client\":\"x\"}";
+            if (elms_link_request(lk, ELMS_MSG_AUTH, au2, (uint32_t)strlen(au2), resp, sizeof(resp) - 1, &n) != ELMS_LINK_REMOTE)
+                _exit(52);
+            elms_link_destroy(lk);
+            _exit(0);
+        }
+        int st3 = 0, r3 = 0;
+        for (int i = 0; i < 300; i++) {
+            elms_loop_run_once(&loop, 5);
+            if (waitpid(cp, &st3, WNOHANG) == cp) { r3 = 1; break; }
+        }
+        if (!r3) waitpid(cp, &st3, 0);
+        CHECK(WIFEXITED(st3) && WEXITSTATUS(st3) == 0);
+
+        elms_agent_destroy(eag);
+        snprintf(cmd, sizeof(cmd), "rm -rf %s", tdir);
+        (void)system(cmd);
+    }
+
     elms_loop_close(&loop);
     printf("%d checks, %d failed\n", g_run, g_fail);
     return g_fail != 0;
