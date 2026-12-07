@@ -16,11 +16,12 @@ typedef struct {
 int  elms_loop_init(elms_loop_t *l);
 void elms_loop_close(elms_loop_t *l);
 
-/* The loop never owns or closes the fd. Remove the watch BEFORE closing it. */
+/* The loop never owns or closes the fd. Remove the watch BEFORE closing it.
+ * elms_loop_close frees only watchers already deleted, so delete every watch before closing the loop. */
 elms_watch_t *elms_loop_add(elms_loop_t *l, int fd, uint32_t events,
                             elms_fd_cb cb, void *arg);
 int  elms_loop_mod(elms_loop_t *l, elms_watch_t *w, uint32_t events);
-void elms_loop_del(elms_loop_t *l, elms_watch_t *w);    /* safe to repeat */
+void elms_loop_del(elms_loop_t *l, elms_watch_t *w);    /* safe to repeat within one batch; pointer dangles after reap */
 
 /* One epoll_wait plus its callbacks. Returns the number of events, or -1. */
 int  elms_loop_run_once(elms_loop_t *l, int timeout_ms);

@@ -39,3 +39,11 @@
 
 * The agent/server library answers `ELMS_MSG_PING` (`12`) directly with `ELMS_MSG_PONG` (`13`, `ELMS_FLAG_RESPONSE`, echoing `request_id` and payload) without passing keepalives to application callbacks.
 * The agent enforces a **30 s** (`30000` ms) idle timeout per client connection; a controller must send `PING` at least every **10 s** when otherwise idle.
+
+## Requests and replies
+
+* A request frame carries a non-zero `request_id` (`1..UINT32_MAX`) and `flags = 0`.
+* A normal reply carries `ELMS_FLAG_RESPONSE` (`0x01`) and echoes the matching `request_id`.
+* When the agent refuses a request, it responds with `ELMS_MSG_ERROR` (`11`), `ELMS_FLAG_RESPONSE`, and the matching `request_id`.
+* Asynchronous notifications from the agent use `ELMS_MSG_EVENT` (`10`) with `flags = 0` and `request_id = 0`.
+* A controller must discard any `ELMS_FLAG_RESPONSE` frame whose `request_id` does not match an active request (e.g., late replies to timed-out requests).

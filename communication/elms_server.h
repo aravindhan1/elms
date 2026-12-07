@@ -39,6 +39,10 @@ void elms_server_destroy(elms_server_t *s);
 int  elms_server_port(const elms_server_t *s);
 int  elms_server_client_count(const elms_server_t *s);
 
+/* Send a frame to every connected client. Returns how many accepted it. */
+int elms_server_broadcast(elms_server_t *s, uint8_t type, uint8_t flags,
+                          uint32_t request_id, const void *payload, uint32_t len);
+
 /* ELMS_CONN_OK, ELMS_CONN_FULL (the client is then closed as SLOW) or
  * ELMS_CONN_ERR. msg->payload in on_message is valid only during the callback. */
 int  elms_client_send(elms_client_t *c, uint8_t type, uint8_t flags,

@@ -5,6 +5,7 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -116,6 +117,22 @@ static void destroy_client(elms_client_t *c)
     free(c);
 }
 
+
+
+
+
+int elms_server_broadcast(elms_server_t *s, uint8_t type, uint8_t flags,
+                          uint32_t request_id, const void *payload, uint32_t len)
+{
+    int sent = 0;
+
+    for (int i = 0; i < s->nclients; i++)       /* send never destroys a client */
+        if (elms_client_send(s->clients[i], type, flags, request_id,
+                             payload, len) == ELMS_CONN_OK)
+            sent++;
+    return sent;
+}
+
 int elms_client_send(elms_client_t *c, uint8_t type, uint8_t flags,
                      uint32_t request_id, const void *payload, uint32_t len)
 {
@@ -202,6 +219,17 @@ static void on_listen_event(int fd, uint32_t ev, void *arg)
                 continue;
             return;                     /* EAGAIN: nothing more to accept */
         }
+
+        int one = 1;
+        setsockopt(cfd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+
+
+
+
+
+
+
+
 
         if (s->nclients >= s->cfg.max_clients) {
             close(cfd);                 /* full: the client sees an immediate EOF */
