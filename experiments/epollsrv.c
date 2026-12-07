@@ -16,7 +16,7 @@
 #define IN_CAP      (4 + MAX_FRAME)
 #define OUT_CAP     (8 * (4 + MAX_FRAME))
 
-typedef enum { K_LISTEN, K_SIGNAL, K_CLIENT } kind_t;
+typedef enum { K_FREE = 0, K_LISTEN, K_SIGNAL, K_CLIENT } kind_t;
 
 typedef struct {
     kind_t  kind;
@@ -261,6 +261,8 @@ int main(int argc, char *argv[])
             uint32_t e = evs[i].events;
 
             switch (c->kind) {
+            case K_FREE:
+                break;                  /* slot was closed earlier in this batch */
             case K_LISTEN:
                 on_accept(c->fd);
                 break;
