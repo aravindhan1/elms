@@ -341,9 +341,10 @@ static void test_slow_consumer(void)
     for (int i = 0; i < 200000 && f.st.closes == 0; i++) {
         if (elms_conn_send(&c, ELMS_MSG_GET_LOGS, 0, (uint32_t)i, "go", 2) == ELMS_CONN_OK)
             sent++;
-        elms_conn_flush(&c, NULL);
-        for (int j = 0; j < 20 && f.st.closes == 0; j++)
-            elms_loop_run_once(&f.loop, 0);
+        while (elms_conn_out_pending(&c) && f.st.closes == 0) {
+            elms_conn_flush(&c, NULL);
+            elms_loop_run_once(&f.loop, 1);
+        }
     }
 
     CHECK(f.st.closes == 1);
