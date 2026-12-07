@@ -339,10 +339,11 @@ static void test_slow_consumer(void)
 
     /* The client sends requests but NEVER reads the 1000-byte answers. */
     for (int i = 0; i < 2000000 && f.st.closes == 0; i++) {
-        if (elms_conn_send(&c, ELMS_MSG_GET_LOGS, 0, (uint32_t)i, "go", 2) == ELMS_CONN_OK)
+        int sr = elms_conn_send(&c, ELMS_MSG_GET_LOGS, 0, (uint32_t)i, "go", 2);
+        if (sr == ELMS_CONN_OK)
             sent++;
         elms_conn_flush(&c, NULL);
-        elms_loop_run_once(&f.loop, 0);
+        elms_loop_run_once(&f.loop, sr == ELMS_CONN_FULL ? 1 : 0);
     }
 
     CHECK(f.st.closes == 1);
