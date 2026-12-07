@@ -38,6 +38,7 @@ typedef struct {
 void elms_config_defaults(elms_config_t *c);
 /* Applies defaults, then the text. 0 = ok, -1 = error with "line N: ..." in err. */
 int  elms_config_parse(const char *text, elms_config_t *c, char *err, size_t errlen);
+int  elms_config_check_perms(const char *path, char *err, size_t errlen);
 int  elms_config_load(const char *path, elms_config_t *c, char *err, size_t errlen);
 
 #endif /* ELMS_CONFIG_H */
