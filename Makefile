@@ -1,6 +1,7 @@
 CC       = gcc
 AR       = ar
 CFLAGS   = -g -Wall -Wextra -Werror -std=gnu11 -Icore/system -Icore/network -Icore/process -Icore/service -Icommunication
+SAN      = -fsanitize=address,undefined -fno-omit-frame-pointer
 
 BUILD    = build
 
@@ -29,6 +30,9 @@ $(BUILD)/elms_service.o: core/service/elms_service.c core/service/elms_service.h
 $(BUILD)/elms_proto.o: communication/elms_proto.c communication/elms_proto.h | $(BUILD)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
+$(BUILD)/elms_conn.o: communication/elms_conn.c communication/elms_conn.h communication/elms_proto.h | $(BUILD)
+	$(CC) $(CFLAGS) -c -o $@ $<
+
 $(LIB_SYS): $(BUILD)/elms_system.o
 	$(AR) rcs $@ $^
 
@@ -38,7 +42,7 @@ $(LIB_NET): $(BUILD)/elms_network.o
 $(LIB_PROC): $(BUILD)/elms_process.o $(BUILD)/elms_service.o
 	$(AR) rcs $@ $^
 
-$(LIB_COMM): $(BUILD)/elms_proto.o
+$(LIB_COMM): $(BUILD)/elms_proto.o $(BUILD)/elms_conn.o
 	$(AR) rcs $@ $^
 
 $(BUILD)/sysmon: tools/sysmon.c $(LIB_SYS)
@@ -59,14 +63,22 @@ $(BUILD)/svctl: tools/svctl.c $(LIB_PROC)
 $(BUILD)/framedump: tools/framedump.c $(LIB_COMM)
 	$(CC) $(CFLAGS) -o $@ tools/framedump.c -L$(BUILD) -lelms_comm
 
-$(BUILD)/test_proto: tests/unit/test_proto.c $(LIB_COMM)
-	$(CC) $(CFLAGS) -o $@ tests/unit/test_proto.c -L$(BUILD) -lelms_comm
+$(BUILD)/test_proto: tests/unit/test_proto.c communication/elms_proto.c
+	$(CC) $(CFLAGS) $(SAN) -o $@ tests/unit/test_proto.c communication/elms_proto.c
 
-$(BUILD)/fuzz_proto: tests/fuzz_proto.c $(LIB_COMM)
-	$(CC) $(CFLAGS) -o $@ tests/fuzz_proto.c -L$(BUILD) -lelms_comm
+$(BUILD)/fuzz_proto: tests/fuzz_proto.c communication/elms_proto.c
+	$(CC) $(CFLAGS) $(SAN) -o $@ tests/fuzz_proto.c communication/elms_proto.c
 
-test: $(BUILD)/test_proto
+$(BUILD)/test_conn: tests/test_conn.c communication/elms_conn.c communication/elms_proto.c
+	$(CC) $(CFLAGS) $(SAN) -o $@ tests/test_conn.c communication/elms_conn.c communication/elms_proto.c
+
+$(BUILD)/fuzz_conn: tests/stress/fuzz_conn.c communication/elms_conn.c communication/elms_proto.c | $(BUILD)
+	$(CC) $(CFLAGS) $(SAN) -o $@ tests/stress/fuzz_conn.c communication/elms_conn.c communication/elms_proto.c
+
+test: $(BUILD)/test_proto $(BUILD)/fuzz_proto $(BUILD)/test_conn $(BUILD)/fuzz_conn
 	./$(BUILD)/test_proto
+	./$(BUILD)/fuzz_proto
+	./$(BUILD)/test_conn $(BUILD)/fuzz_conn
 
 clean:
 	rm -rf $(BUILD)
