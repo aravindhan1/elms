@@ -12,7 +12,7 @@ mem_warn = 80
 alert_samples = 5
 
 [disks]
-/ = 80, 90
+root = 80, 90
 
 [services]
 ssh.service = status
