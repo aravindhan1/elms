@@ -44,13 +44,13 @@ int main(void)
     int port = elms_agent_port(ag);
     CHECK(port > 0);
 
-    /* Pump 3 sample ticks (150 ms) to trigger the 2-sample memory threshold alert */
-    for (int i = 0; i < 6; i++)
-        elms_loop_run_once(&loop, 60);
-
-    /* Fill 260 log entries to force 256-entry ring wraparound */
+    /* Fill 260 log entries first to force 256-entry ring wraparound */
     for (int i = 0; i < 260; i++)
         elms_agent_log(ag, "info", "agent", "wrap-entry-%d", i);
+
+    /* Pump sample ticks to trigger the 2-sample memory threshold alert inside the active window */
+    for (int i = 0; i < 6; i++)
+        elms_loop_run_once(&loop, 60);
 
     fflush(NULL);
     pid_t pid = fork();
