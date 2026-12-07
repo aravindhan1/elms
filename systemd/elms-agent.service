@@ -1,0 +1,21 @@
+[Unit]
+Description=ELMS Agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStartPre=/usr/local/bin/elms-agent --check --config /etc/elms/agent.conf
+ExecStart=/usr/local/bin/elms-agent --config /etc/elms/agent.conf
+User=elms
+Group=elms
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

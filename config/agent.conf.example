@@ -1,0 +1,25 @@
+# ELMS agent configuration. Unknown sections and keys are errors.
+[agent]
+device_id = RPI-001
+# bind = 192.168.1.50        # empty or absent: all interfaces
+listen_port = 5555
+sample_interval_ms = 1000
+idle_timeout_ms = 30000
+max_clients = 8
+
+[thresholds]
+cpu_warn = 85
+mem_warn = 80
+disk_crit = 90
+alert_samples = 5
+
+[disks]
+mounts = /
+
+[services]
+# name = status, start, stop, restart   ("status" is always allowed)
+ssh.service = status
+
+[security]
+# No authentication yet (Section 6): keep this off except on a trusted lab network.
+allow_service_actions = no
