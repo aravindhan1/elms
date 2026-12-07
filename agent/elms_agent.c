@@ -514,7 +514,16 @@ static void h_action(elms_agent_t *a, elms_client_t *c, const elms_msg_t *m)
 
     if (!a->cfg.allow_service_actions) {
         result = "disabled";
-    } else if (a->cfg.helper_sock[0] != '\0') {
+    } else if (a->cfg.helper_sock[0] == '\0') {
+        result = "helper_unavailable";
+    } else {
+        char detail_pre[96];
+        snprintf(detail_pre, sizeof(detail_pre), "%s %s", act, svc);
+        if (a->audit != NULL &&
+            elms_audit_write(a->audit, 1, elms_client_peer(c), cname, "agent_intent", detail_pre, "pending") != 0) {
+            send_error(c, m->request_id, "audit_failed", "audit log write failed; refusing action");
+            return;
+        }
         char ecode[32] = "failed";
         int hrc = call_helper(a->cfg.helper_sock, svc, act, st_buf, sizeof(st_buf), ecode, sizeof(ecode));
         if (hrc == 0) {
@@ -523,24 +532,18 @@ static void h_action(elms_agent_t *a, elms_client_t *c, const elms_msg_t *m)
             snprintf(st_buf, sizeof(st_buf), "%s", ecode);
             result = st_buf;
         } else {
-            result = "failed";
-        }
-    } else {
-        int rc = (strcmp(act, "start") == 0) ? elms_svc_action(svc, ELMS_SVC_START)
-               : (strcmp(act, "stop") == 0)  ? elms_svc_action(svc, ELMS_SVC_STOP)
-               :                               elms_svc_action(svc, ELMS_SVC_RESTART);
-        result = (rc == ELMS_SVC_OK) ? "ok" : (rc == ELMS_SVC_DENIED) ? "denied" : "failed";
-        if (rc == ELMS_SVC_OK) {
-            elms_svc_state_t st = ELMS_SVC_UNKNOWN;
-            elms_svc_status(svc, &st);
-            snprintf(st_buf, sizeof(st_buf), "%s", elms_svc_state_str(st));
+            result = "helper_unavailable";
         }
     }
 
     int ok = (strcmp(result, "ok") == 0);
     char detail[96];
     snprintf(detail, sizeof(detail), "%s %s", act, svc);
-    elms_audit_write(a->audit, 1, elms_client_peer(c), cname, "service_action", detail, result);
+    if (a->audit != NULL &&
+        elms_audit_write(a->audit, 1, elms_client_peer(c), cname, "service_action", detail, result) != 0) {
+        send_error(c, m->request_id, "audit_failed", "audit log write failed");
+        return;
+    }
     logf_(a, ok ? "info" : "warning", "svc", 1, "%s: %s %s -> %s",
           elms_client_peer(c), act, svc, result);
 
@@ -623,6 +626,10 @@ static void on_message(elms_client_t *c, const elms_msg_t *m, void *arg)
             send_error(c, m->request_id, "unknown_type", "authentication not configured");
             return;
         }
+        if (ca != NULL && ca->authed) {
+            send_error(c, m->request_id, "bad_request", "already authenticated");
+            return;
+        }
         h_auth(a, c, m);
         return;
     }
@@ -684,6 +691,19 @@ static void check_thresh(elms_agent_t *a, thresh_t *t, double v, const char *sev
             t->active = 0;
             logf_(a, "info", "sys", 1, "%s back to normal (%.1f%%)", what, v);
         }
+    }
+}
+
+static void sweep_unauth(elms_client_t *c, void *arg)
+{
+    elms_agent_t *a = arg;
+    client_auth_t *ca = elms_client_user(c);
+    if (a->cfg.auth_token[0] != '\0' && ca != NULL && !ca->authed &&
+        elms_now_ms() - ca->connect_ms > a->cfg.auth_timeout_ms) {
+        if (a->audit != NULL)
+            (void)elms_audit_write(a->audit, 1, elms_client_peer(c), "-", "auth_timeout", "timed out", "denied");
+        logf_(a, "warning", "agent", 0, "unauthenticated timeout for %s", elms_client_peer(c));
+        elms_client_close(c);
     }
 }
 
@@ -935,4 +955,10 @@ void elms_agent_destroy(elms_agent_t *a)
 int elms_agent_port(const elms_agent_t *a)
 {
     return elms_server_port(a->srv);
+}
+
+void elms_agent_reopen_audit(elms_agent_t *a)
+{
+    if (a != NULL && a->audit != NULL)
+        (void)elms_audit_reopen(a->audit);
 }

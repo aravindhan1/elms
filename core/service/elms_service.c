@@ -73,7 +73,8 @@ static int run_systemctl(char *const argv[], char *out, size_t outlen,
                 close(nul);
         }
         dup2(pfd[1], STDOUT_FILENO);        /* dup2 clears close-on-exec here */
-        execv("/usr/bin/systemctl", argv);
+        char *const clean_env[] = { "PATH=/usr/bin:/bin", "LC_ALL=C", NULL };
+        execve("/usr/bin/systemctl", argv, clean_env);
         _exit(127);
     }
 

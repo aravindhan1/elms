@@ -27,6 +27,7 @@ typedef struct {
     size_t      max_request_payload;    /* 0 = 4096 */
     size_t      out_cap;                /* 0 = about 512 KB */
     int         idle_timeout_ms;        /* 0 = never */
+    int         handshake_timeout_ms;   /* 0 = 3000 for TLS handshake */
     int         sweep_ms;               /* 0 = 1000: how often to check */
     elms_tls_ctx_t *tls_ctx;            /* optional TLS context */
     void (*on_connect)(elms_client_t *c, void *arg);                    /* optional */
@@ -39,6 +40,7 @@ elms_server_t *elms_server_create(elms_loop_t *loop, const elms_server_cfg_t *cf
 void elms_server_destroy(elms_server_t *s);
 int  elms_server_port(const elms_server_t *s);
 int  elms_server_client_count(const elms_server_t *s);
+void elms_server_for_each_client(elms_server_t *s, void (*fn)(elms_client_t *c, void *arg), void *arg);
 
 /* Send a frame to every connected client. Returns how many accepted it. */
 int elms_server_broadcast(elms_server_t *s, uint8_t type, uint8_t flags,

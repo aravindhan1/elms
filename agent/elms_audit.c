@@ -4,6 +4,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -12,12 +13,13 @@
 #include "elms_json.h"
 
 struct elms_audit {
-    int fd;
+    int  fd;
+    char path[256];
 };
 
 elms_audit_t *elms_audit_open(const char *path)
 {
-    if (path == NULL || path[0] == '\0')
+    if (path == NULL || path[0] == '\0' || strlen(path) >= 256)
         return NULL;
 
     int fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0640);
@@ -30,7 +32,21 @@ elms_audit_t *elms_audit_open(const char *path)
         return NULL;
     }
     au->fd = fd;
+    snprintf(au->path, sizeof(au->path), "%s", path);
     return au;
+}
+
+int elms_audit_reopen(elms_audit_t *au)
+{
+    if (au == NULL || au->path[0] == '\0')
+        return -1;
+    int nfd = open(au->path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0640);
+    if (nfd < 0)
+        return -1;
+    if (au->fd >= 0)
+        close(au->fd);
+    au->fd = nfd;
+    return 0;
 }
 
 void elms_audit_close(elms_audit_t *au)
@@ -49,7 +65,7 @@ int elms_audit_write(elms_audit_t *au, int sync, const char *peer,
     if (au == NULL || au->fd < 0)
         return -1;
 
-    char line[512];
+    char line[768];
     elms_jw_t w;
     elms_jw_init(&w, line, sizeof(line) - 1);
     elms_jw_obj_begin(&w);

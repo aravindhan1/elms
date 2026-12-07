@@ -19,6 +19,7 @@ struct elms_client {
     elms_watch_t        *watch;
     int                  slot;
     int                  want_out;
+    long long            accept_ms;
     int                  closing;
     elms_close_reason_t  reason;
     char                 peer[INET_ADDRSTRLEN + 8];
@@ -31,6 +32,7 @@ struct elms_server {
     int                lfd;
     int                tfd;
     int                port;
+    long long          accept_ms;
     elms_watch_t      *lwatch;
     elms_watch_t      *twatch;
     elms_client_t    **clients;
@@ -270,6 +272,7 @@ static void on_listen_event(int fd, uint32_t ev, void *arg)
         }
 
         c->srv = s;
+        c->accept_ms = elms_now_ms();
         char ip[INET_ADDRSTRLEN];
         inet_ntop(AF_INET, &peer.sin_addr, ip, sizeof(ip));
         snprintf(c->peer, sizeof(c->peer), "%s:%d", ip, ntohs(peer.sin_port));
@@ -301,6 +304,9 @@ static void on_timer_event(int fd, uint32_t ev, void *arg)
     for (int i = s->nclients - 1; i >= 0; i--) {   /* downward: swap-remove safe */
         elms_client_t *c = s->clients[i];
 
+        if (!c->closing && c->conn.tls != NULL && !elms_tls_handshake_done(c->conn.tls) &&
+            now - c->accept_ms > s->cfg.handshake_timeout_ms)
+            mark_close(c, ELMS_CLOSE_PROTOCOL);
         if (!c->closing && s->cfg.idle_timeout_ms > 0 &&
             now - c->conn.last_rx_ms > s->cfg.idle_timeout_ms)
             mark_close(c, ELMS_CLOSE_IDLE);
@@ -333,6 +339,8 @@ elms_server_t *elms_server_create(elms_loop_t *loop, const elms_server_cfg_t *cf
         s->cfg.out_cap = 2 * (ELMS_PROTO_OVERHEAD + 256 * 1024);
     if (s->cfg.sweep_ms <= 0)
         s->cfg.sweep_ms = 1000;
+    if (s->cfg.handshake_timeout_ms <= 0)
+        s->cfg.handshake_timeout_ms = 3000;
 
     s->clients = calloc((size_t)s->cfg.max_clients, sizeof(*s->clients));
     s->lfd = listen_socket(cfg->bind_ip, cfg->port, &s->port);
@@ -421,4 +429,16 @@ int elms_client_peer_cn(const elms_client_t *c, char *out, size_t cap)
     if (c == NULL || c->conn.tls == NULL)
         return -1;
     return elms_tls_peer_cn(c->conn.tls, out, cap);
+}
+
+void elms_server_for_each_client(elms_server_t *s, void (*fn)(elms_client_t *c, void *arg), void *arg)
+{
+    if (s == NULL || fn == NULL)
+        return;
+    for (int i = s->nclients - 1; i >= 0; i--) {
+        elms_client_t *c = s->clients[i];
+        fn(c, arg);
+        if (c->closing)
+            destroy_client(c);
+    }
 }

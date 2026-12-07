@@ -8,7 +8,11 @@
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <ctype.h>
+#include <libgen.h>
 #include <stdlib.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <string.h>
 
 static int fail(char *err, size_t errlen, int line, const char *fmt, ...)
@@ -261,8 +265,17 @@ int elms_config_parse(const char *text, elms_config_t *c, char *err, size_t errl
                 else if (strcmp(val, "no") == 0)   c->allow_service_actions = 0;
                 else return fail(err, errlen, lineno, "expected yes or no");
             } else if (strcmp(key, "auth_token") == 0) {
-                if (strlen(val) > 128)
-                    return fail(err, errlen, lineno, "auth_token too long");
+                if (strlen(val) != 64)
+                    return fail(err, errlen, lineno, "auth_token must be exactly 64 hex chars");
+                int all_zero = 1;
+                for (size_t k = 0; k < 64; k++) {
+                    if (!isxdigit((unsigned char)val[k]))
+                        return fail(err, errlen, lineno, "auth_token must be hexadecimal");
+                    if (val[k] != '0')
+                        all_zero = 0;
+                }
+                if (all_zero)
+                    return fail(err, errlen, lineno, "auth_token must not be all zeros");
                 snprintf(c->auth_token, sizeof(c->auth_token), "%s", val);
             } else if (strcmp(key, "auth_timeout_ms") == 0) {
                 NUM(auth_timeout_ms, 100, 60000);
@@ -293,6 +306,23 @@ int elms_config_parse(const char *text, elms_config_t *c, char *err, size_t errl
             }
         }
     }
+    return 0;
+}
+
+int elms_config_check_perms(const char *path, char *err, size_t errlen)
+{
+    struct stat st, dst;
+    char dcopy[256];
+    if (path == NULL || stat(path, &st) != 0)
+        return fail(err, errlen, 0, "cannot stat config file");
+    if (st.st_uid != 0)
+        return fail(err, errlen, 0, "config file must be owned by root");
+    if ((st.st_mode & (S_IWGRP | S_IWOTH | S_IROTH)) != 0)
+        return fail(err, errlen, 0, "config file must not be group/world writable or world readable (use 0640)");
+    snprintf(dcopy, sizeof(dcopy), "%s", path);
+    char *dir = dirname(dcopy);
+    if (stat(dir, &dst) != 0 || dst.st_uid != 0 || (dst.st_mode & (S_IWGRP | S_IWOTH)) != 0)
+        return fail(err, errlen, 0, "config directory must be owned by root and not group/world writable");
     return 0;
 }
 

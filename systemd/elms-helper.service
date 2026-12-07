@@ -8,14 +8,26 @@ RuntimeDirectory=elms
 RuntimeDirectoryMode=0750
 LogsDirectory=elms
 LogsDirectoryMode=0750
+UMask=0027
+ExecStartPre=/usr/local/bin/elms-helper --check --config /etc/elms/agent.conf
 ExecStart=/usr/local/bin/elms-helper --config /etc/elms/agent.conf --sock /run/elms/helper.sock --audit /var/log/elms/audit.log
 User=root
 Group=elms
 Restart=on-failure
 RestartSec=2
+CapabilityBoundingSet=CAP_KILL CAP_CHOWN CAP_DAC_OVERRIDE
+ProtectSystem=strict
+ReadWritePaths=/var/log/elms /run/elms
 ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+LockPersonality=yes
 PrivateTmp=yes
 RestrictAddressFamilies=AF_UNIX
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target

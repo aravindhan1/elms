@@ -453,7 +453,7 @@ static int cmd_ping(int argc, char **argv)
 static void usage(FILE *f)
 {
     fprintf(f,
-        "usage: elms-cli [-p port] [-t timeout_ms] [-k token] [-a ca.crt] [-c cli.crt] [-K cli.key] [-j] <host[:port]> <command> [args]\n\n"
+        "usage: elms-cli [-p port] [-t timeout_ms] [-f token_file] [-k token] [-a ca.crt] [-c cli.crt] [-K cli.key] [-j] <host[:port]> <command> [args]\n\n"
         "  info                          device id and agent version\n"
         "  system-info                   CPU, RAM, temperature, load, uptime, disks\n"
         "  network                       interfaces, addresses, link state, traffic\n"
@@ -489,16 +489,22 @@ int main(int argc, char *argv[])
 {
     int port = 5555, timeout_ms = 5000, opt;
     char host[256], ip[INET_ADDRSTRLEN];
+    char token_buf[132] = {0};
     const char *token = getenv("ELMS_TOKEN");
+    const char *token_file = getenv("ELMS_TOKEN_FILE");
     const char *ca_file = getenv("ELMS_CA");
     const char *cert_file = getenv("ELMS_CERT");
     const char *key_file = getenv("ELMS_KEY");
 
-    while ((opt = getopt(argc, argv, "+p:t:k:a:c:K:jh")) != -1) {
+    while ((opt = getopt(argc, argv, "+p:t:f:k:a:c:K:jh")) != -1) {
         switch (opt) {
         case 'p': port = atoi(optarg); break;
         case 't': timeout_ms = atoi(optarg); break;
-        case 'k': token = optarg; break;
+        case 'f': token_file = optarg; break;
+        case 'k':
+            fprintf(stderr, "warning: passing token via -k exposes it in ps; prefer ELMS_TOKEN or -f\n");
+            token = optarg;
+            break;
         case 'a': ca_file = optarg; break;
         case 'c': cert_file = optarg; break;
         case 'K': key_file = optarg; break;
@@ -529,6 +535,16 @@ int main(int argc, char *argv[])
     cfg.port = port;
     cfg.request_timeout_ms = timeout_ms;
     cfg.on_event = on_event;
+    if ((token == NULL || token[0] == '\0') && token_file != NULL) {
+        FILE *tf = fopen(token_file, "r");
+        if (tf != NULL) {
+            if (fgets(token_buf, sizeof(token_buf), tf) != NULL) {
+                token_buf[strcspn(token_buf, "\r\n")] = '\0';
+                token = token_buf;
+            }
+            fclose(tf);
+        }
+    }
     cfg.auth_token = token;
     cfg.ca_file = ca_file;
     cfg.cert_file = cert_file;

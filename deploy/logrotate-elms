@@ -1,0 +1,12 @@
+/var/log/elms/audit.log {
+    weekly
+    rotate 12
+    compress
+    delaycompress
+    missingok
+    notifempty
+    create 0640 root elms
+    postrotate
+        systemctl kill -s HUP elms-agent.service elms-helper.service 2>/dev/null || true
+    endscript
+}

@@ -84,7 +84,7 @@ $(BUILD)/fuzz_json: tests/stress/fuzz_json.c $(JSON_SRC) $(HDRS) | $(BUILD)
 $(BUILD)/test_config: tests/unit/test_config.c agent/elms_config.c $(HDRS) | $(BUILD)
 	$(T) tests/unit/test_config.c agent/elms_config.c -lm
 $(BUILD)/test_auth: tests/unit/test_auth.c $(AUTH_SRC) $(HDRS) | $(BUILD)
-	$(T) tests/unit/test_auth.c $(AUTH_SRC) -lssl -lcrypto
+	$(T) tests/unit/test_auth.c $(AUTH_SRC) agent/elms_config.c -lssl -lcrypto -lm
 $(BUILD)/test_audit: tests/unit/test_audit.c agent/elms_audit.c $(JSON_SRC) $(HDRS) | $(BUILD)
 	$(T) tests/unit/test_audit.c agent/elms_audit.c $(JSON_SRC) -lm
 $(BUILD)/test_tls: tests/unit/test_tls.c communication/elms_tls.c $(HDRS) | $(BUILD)

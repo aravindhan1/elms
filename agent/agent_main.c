@@ -11,6 +11,7 @@
 #include "elms_agent.h"
 
 static elms_loop_t g_loop;
+static elms_agent_t *g_agent;
 
 static void on_signal(int fd, uint32_t ev, void *arg)
 {
@@ -20,7 +21,8 @@ static void on_signal(int fd, uint32_t ev, void *arg)
     (void)arg;
     while (read(fd, &si, sizeof(si)) == (ssize_t)sizeof(si)) {
         if (si.ssi_signo == SIGHUP) {
-            fprintf(stderr, "[info] agent: SIGHUP ignored (restart the service to reload)\n");
+            elms_agent_reopen_audit(g_agent);
+            fprintf(stderr, "[info] agent: reopened audit log on SIGHUP\n");
             continue;
         }
         fprintf(stderr, "[info] agent: signal %u, shutting down\n", si.ssi_signo);
@@ -30,13 +32,13 @@ static void on_signal(int fd, uint32_t ev, void *arg)
 
 static void usage(void)
 {
-    fprintf(stderr, "usage: elms-agent [--config FILE] [--port N] [--bind IP] [--check] [--version]\n");
+    fprintf(stderr, "usage: elms-agent [--config FILE] [--port N] [--bind IP] [--check] [--allow-insecure-config] [--version]\n");
 }
 
 int main(int argc, char *argv[])
 {
     const char *path = NULL, *bind_ip = NULL;
-    int port = 0, check_only = 0;
+    int port = 0, check_only = 0, allow_insecure = 0;
     elms_config_t cfg;
     char err[200];
 
@@ -45,6 +47,7 @@ int main(int argc, char *argv[])
         else if (strcmp(argv[i], "--port") == 0 && i + 1 < argc)   port = atoi(argv[++i]);
         else if (strcmp(argv[i], "--bind") == 0 && i + 1 < argc)   bind_ip = argv[++i];
         else if (strcmp(argv[i], "--check") == 0)                  check_only = 1;
+        else if (strcmp(argv[i], "--allow-insecure-config") == 0)  allow_insecure = 1;
         else if (strcmp(argv[i], "--version") == 0) {
             printf("elms-agent %s\n", ELMS_AGENT_VERSION);
             return 0;
@@ -55,9 +58,15 @@ int main(int argc, char *argv[])
     }
 
     elms_config_defaults(&cfg);
-    if (path != NULL && elms_config_load(path, &cfg, err, sizeof(err)) != 0) {
-        fprintf(stderr, "config error: %s\n", err);
-        return 1;
+    if (path != NULL) {
+        if (!allow_insecure && elms_config_check_perms(path, err, sizeof(err)) != 0) {
+            fprintf(stderr, "config error: %s\n", err);
+            return 1;
+        }
+        if (elms_config_load(path, &cfg, err, sizeof(err)) != 0) {
+            fprintf(stderr, "config error: %s\n", err);
+            return 1;
+        }
     }
     if (port > 0)
         cfg.port = port;
@@ -85,15 +94,16 @@ int main(int argc, char *argv[])
         return 1;
     }
     elms_watch_t *sw = elms_loop_add(&g_loop, sfd, EPOLLIN, on_signal, NULL);
-    elms_agent_t *agent = elms_agent_create(&g_loop, &cfg);
-    if (sw == NULL || agent == NULL) {
+    g_agent = elms_agent_create(&g_loop, &cfg);
+    if (sw == NULL || g_agent == NULL) {
         fprintf(stderr, "cannot start the agent (port %d in use, or a bad bind address?)\n", cfg.port);
         return 1;
     }
 
     elms_loop_run(&g_loop);
 
-    elms_agent_destroy(agent);
+    elms_agent_destroy(g_agent);
+    g_agent = NULL;
     elms_loop_del(&g_loop, sw);
     close(sfd);
     elms_loop_close(&g_loop);

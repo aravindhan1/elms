@@ -28,8 +28,9 @@ elms_tls_ctx_t *elms_tls_ctx_create(const elms_tls_cfg_t *cfg)
     if (ctx == NULL)
         return NULL;
 
-    SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION);
-    SSL_CTX_set_options(ctx, SSL_OP_NO_COMPRESSION);
+    SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION);
+    SSL_CTX_set_max_proto_version(ctx, TLS1_3_VERSION);
+    SSL_CTX_set_options(ctx, SSL_OP_NO_COMPRESSION | SSL_OP_NO_RENEGOTIATION);
 
     if (SSL_CTX_use_certificate_chain_file(ctx, cfg->cert_file) != 1 ||
         SSL_CTX_use_PrivateKey_file(ctx, cfg->key_file, SSL_FILETYPE_PEM) != 1 ||
