@@ -66,11 +66,11 @@ $(BUILD)/framedump: tools/framedump.c $(LIB_COMM)
 $(BUILD)/test_proto: tests/unit/test_proto.c communication/elms_proto.c
 	$(CC) $(CFLAGS) $(SAN) -o $@ tests/unit/test_proto.c communication/elms_proto.c
 
-$(BUILD)/fuzz_proto: tests/fuzz_proto.c communication/elms_proto.c
-	$(CC) $(CFLAGS) $(SAN) -o $@ tests/fuzz_proto.c communication/elms_proto.c
+$(BUILD)/fuzz_proto: tests/stress/fuzz_proto.c communication/elms_proto.c
+	$(CC) $(CFLAGS) $(SAN) -o $@ tests/stress/fuzz_proto.c communication/elms_proto.c
 
-$(BUILD)/test_conn: tests/test_conn.c communication/elms_conn.c communication/elms_proto.c
-	$(CC) $(CFLAGS) $(SAN) -o $@ tests/test_conn.c communication/elms_conn.c communication/elms_proto.c
+$(BUILD)/test_conn: tests/unit/test_conn.c communication/elms_conn.c communication/elms_proto.c
+	$(CC) $(CFLAGS) $(SAN) -o $@ tests/unit/test_conn.c communication/elms_conn.c communication/elms_proto.c
 
 $(BUILD)/fuzz_conn: tests/stress/fuzz_conn.c communication/elms_conn.c communication/elms_proto.c | $(BUILD)
 	$(CC) $(CFLAGS) $(SAN) -o $@ tests/stress/fuzz_conn.c communication/elms_conn.c communication/elms_proto.c
