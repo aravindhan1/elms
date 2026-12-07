@@ -1,0 +1,36 @@
+# ELMS Wire Protocol (v1)
+
+## Frame Layout (16 bytes overhead)
+
+| Offset | Size | Field | Description |
+|---:|---:|---|---|
+| 0 | 1 | `magic` | Fixed `0xE1` protocol identifier |
+| 1 | 1 | `version` | Protocol version (`1`) |
+| 2 | 1 | `type` | Message type (`1..13`) |
+| 3 | 1 | `flags` | Bit `0` = `RESPONSE` (`0x01`); bits `1..7` reserved (`0`) |
+| 4 | 4 | `payload_len` | Payload length `N` in big-endian (`uint32_t`) |
+| 8 | 4 | `request_id` | Request/response correlation ID in big-endian (`uint32_t`) |
+| 12 | `N` | `payload` | UTF-8 / binary payload bytes |
+| `12+N` | 4 | `crc32` | IEEE CRC-32 over bytes `0 .. 11+N` in big-endian (`uint32_t`) |
+
+## Message Types
+
+1. `HELLO` (1)
+2. `HELLO_ACK` (2)
+3. `AUTH` (3)
+4. `GET_SYSINFO` (4)
+5. `GET_NETWORK` (5)
+6. `GET_PROCESSES` (6)
+7. `GET_SERVICES` (7)
+8. `SERVICE_ACTION` (8)
+9. `GET_LOGS` (9)
+10. `EVENT` (10)
+11. `ERROR` (11)
+12. `PING` (12)
+13. `PONG` (13)
+
+## Error Policy & Payload Limits
+
+* **Error policy:** `ELMS_PROTO_OK` (`0`) dispatches the message; `ELMS_PROTO_NEED_MORE` (`1`) waits for more bytes. Any negative result (`BAD_MAGIC`, `BAD_VERSION`, `BAD_TYPE`, `BAD_FLAGS`, `TOO_LARGE`, `BAD_CRC`, `BAD_ARG`) immediately closes the TCP connection with no stream resynchronization attempts.
+* **Agent incoming request limit (`max_payload`):** **4 KB (`4096` bytes)** — controller requests are small commands, protecting the Pi agent from memory exhaustion.
+* **Controller incoming response limit (`max_payload`):** **256 KB (`262144` bytes)** — fits full process/service lists while enforcing a strict bound below the **1 MiB** (`1048576` bytes) hard protocol ceiling.

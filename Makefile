@@ -1,13 +1,15 @@
 CC       = gcc
 AR       = ar
-CFLAGS   = -g -Wall -Wextra -Werror -std=gnu11 -Icore/system -Icore/network -Icore/process -Icore/service
+CFLAGS   = -g -Wall -Wextra -Werror -std=gnu11 -Icore/system -Icore/network -Icore/process -Icore/service -Icommunication
+
 BUILD    = build
 
 LIB_SYS  = $(BUILD)/libelms_system.a
 LIB_NET  = $(BUILD)/libelms_network.a
 LIB_PROC = $(BUILD)/libelms_process.a
+LIB_COMM = $(BUILD)/libelms_comm.a
 
-all: $(LIB_SYS) $(LIB_NET) $(LIB_PROC) $(BUILD)/sysmon $(BUILD)/netmon $(BUILD)/appmon $(BUILD)/pslist $(BUILD)/svctl
+all: $(LIB_SYS) $(LIB_NET) $(LIB_PROC) $(LIB_COMM) $(BUILD)/sysmon $(BUILD)/netmon $(BUILD)/appmon $(BUILD)/pslist $(BUILD)/svctl $(BUILD)/framedump
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -24,6 +26,9 @@ $(BUILD)/elms_process.o: core/process/elms_process.c core/process/elms_process.h
 $(BUILD)/elms_service.o: core/service/elms_service.c core/service/elms_service.h | $(BUILD)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
+$(BUILD)/elms_proto.o: communication/elms_proto.c communication/elms_proto.h | $(BUILD)
+	$(CC) $(CFLAGS) -c -o $@ $<
+
 $(LIB_SYS): $(BUILD)/elms_system.o
 	$(AR) rcs $@ $^
 
@@ -31,6 +36,9 @@ $(LIB_NET): $(BUILD)/elms_network.o
 	$(AR) rcs $@ $^
 
 $(LIB_PROC): $(BUILD)/elms_process.o $(BUILD)/elms_service.o
+	$(AR) rcs $@ $^
+
+$(LIB_COMM): $(BUILD)/elms_proto.o
 	$(AR) rcs $@ $^
 
 $(BUILD)/sysmon: tools/sysmon.c $(LIB_SYS)
@@ -48,7 +56,19 @@ $(BUILD)/pslist: tools/pslist.c $(LIB_PROC)
 $(BUILD)/svctl: tools/svctl.c $(LIB_PROC)
 	$(CC) $(CFLAGS) -o $@ tools/svctl.c -L$(BUILD) -lelms_process
 
+$(BUILD)/framedump: tools/framedump.c $(LIB_COMM)
+	$(CC) $(CFLAGS) -o $@ tools/framedump.c -L$(BUILD) -lelms_comm
+
+$(BUILD)/test_proto: tests/unit/test_proto.c $(LIB_COMM)
+	$(CC) $(CFLAGS) -o $@ tests/unit/test_proto.c -L$(BUILD) -lelms_comm
+
+$(BUILD)/fuzz_proto: tests/fuzz_proto.c $(LIB_COMM)
+	$(CC) $(CFLAGS) -o $@ tests/fuzz_proto.c -L$(BUILD) -lelms_comm
+
+test: $(BUILD)/test_proto
+	./$(BUILD)/test_proto
+
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all clean
+.PHONY: all clean test
