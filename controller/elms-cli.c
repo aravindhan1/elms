@@ -260,7 +260,7 @@ static int cmd_processes(int argc, char **argv)
         char name[40], st[4];
         js(e, "name", name, sizeof(name));
         js(e, "state", st, sizeof(st));
-        printf("%7lld %7lld %s %-24s %10lld %9.2f\n", ji(e, "pid", 0), ji(e, "ppid", 0), st, name,
+        printf("%7lld %7lld %s %-24.24s %10lld %9.2f\n", ji(e, "pid", 0), ji(e, "ppid", 0), st, name,
                ji(e, "rss_kb", 0), jd(e, "cpu_s", 0));
     }
     printf("\n%lld of %lld processes shown%s\n", ji(0, "count", 0), ji(0, "total", 0),

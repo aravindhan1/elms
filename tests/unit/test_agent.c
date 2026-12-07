@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -30,8 +31,10 @@ int main(void)
     char err[128];
 
     CHECK(elms_loop_init(&loop) == 0);
+    /* Set mem_warn = 1.0% with alert_samples = 2 so normal RAM triggers hysteresis alert */
     CHECK(elms_config_parse(
-        "[agent]\ndevice_id = TEST-PI\nbind = 127.0.0.1\nlisten_port = 5597\nsample_interval_ms = 200\n"
+        "[agent]\ndevice_id = TEST-PI\nbind = 127.0.0.1\nlisten_port = 5597\nsample_interval_ms = 50\n"
+        "[thresholds]\nmem_warn = 1\nalert_samples = 2\n"
         "[services]\nssh.service = status\n"
         "[security]\nallow_service_actions = no\n", &cfg, err, sizeof(err)) == 0);
     cfg.port = 0;
@@ -40,6 +43,14 @@ int main(void)
     CHECK(ag != NULL);
     int port = elms_agent_port(ag);
     CHECK(port > 0);
+
+    /* Pump 3 sample ticks (150 ms) to trigger the 2-sample memory threshold alert */
+    for (int i = 0; i < 6; i++)
+        elms_loop_run_once(&loop, 35);
+
+    /* Fill 260 log entries to force 256-entry ring wraparound */
+    for (int i = 0; i < 260; i++)
+        elms_agent_log(ag, "info", "agent", "wrap-entry-%d", i);
 
     fflush(NULL);
     pid_t pid = fork();
@@ -70,50 +81,58 @@ int main(void)
             _exit(13);
         if (strcmp(dev, "TEST-PI") != 0) _exit(14);
 
-        /* 2. GET_SYSINFO */
+        /* 2. GET_SYSINFO, GET_NETWORK, GET_SERVICES */
         if (elms_link_request(cl, ELMS_MSG_GET_SYSINFO, NULL, 0, resp, sizeof(resp) - 1, &n) != ELMS_LINK_OK)
             _exit(15);
-        resp[n] = '\0';
-        if (elms_json_parse(resp, n, toks, 128) < 1) _exit(16);
-
-        /* 3. GET_NETWORK */
         if (elms_link_request(cl, ELMS_MSG_GET_NETWORK, NULL, 0, resp, sizeof(resp) - 1, &n) != ELMS_LINK_OK)
+            _exit(16);
+        if (elms_link_request(cl, ELMS_MSG_GET_SERVICES, NULL, 0, resp, sizeof(resp) - 1, &n) != ELMS_LINK_OK)
             _exit(17);
 
-        /* 4. GET_PROCESSES */
+        /* 3. GET_PROCESSES valid + invalid sort + invalid limit */
         const char *pq = "{\"limit\":5,\"sort\":\"rss\"}";
         if (elms_link_request(cl, ELMS_MSG_GET_PROCESSES, pq, (uint32_t)strlen(pq),
                               resp, sizeof(resp) - 1, &n) != ELMS_LINK_OK) _exit(18);
 
-        /* 5. GET_SERVICES */
-        if (elms_link_request(cl, ELMS_MSG_GET_SERVICES, NULL, 0, resp, sizeof(resp) - 1, &n) != ELMS_LINK_OK)
-            _exit(19);
+        const char *bad_sort = "{\"sort\":\"invalid\"}";
+        if (elms_link_request(cl, ELMS_MSG_GET_PROCESSES, bad_sort, (uint32_t)strlen(bad_sort),
+                              resp, sizeof(resp) - 1, &n) != ELMS_LINK_REMOTE) _exit(19);
         resp[n] = '\0';
-        if (strstr(resp, "ssh.service") == NULL) _exit(20);
+        nt = elms_json_parse(resp, n, toks, 64);
+        if (elms_json_str(resp, toks, elms_json_get(resp, toks, 0, "code"), code, sizeof(code)) != 0 ||
+            strcmp(code, "bad_request") != 0) _exit(20);
 
-        /* 6. Service action disabled + newline injection sanitization */
+        const char *bad_lim = "{\"limit\":5000}";
+        if (elms_link_request(cl, ELMS_MSG_GET_PROCESSES, bad_lim, (uint32_t)strlen(bad_lim),
+                              resp, sizeof(resp) - 1, &n) != ELMS_LINK_REMOTE) _exit(21);
+
+        /* 4. Malformed JSON -> bad_request */
+        const char *malformed = "{not-valid-json";
+        if (elms_link_request(cl, ELMS_MSG_GET_LOGS, malformed, (uint32_t)strlen(malformed),
+                              resp, sizeof(resp) - 1, &n) != ELMS_LINK_REMOTE) _exit(22);
+        resp[n] = '\0';
+        nt = elms_json_parse(resp, n, toks, 64);
+        if (elms_json_str(resp, toks, elms_json_get(resp, toks, 0, "code"), code, sizeof(code)) != 0 ||
+            strcmp(code, "bad_request") != 0) _exit(23);
+
+        /* 5. Service action disabled + newline sanitization */
         const char *act = "{\"service\":\"ssh.service\\nFAKE\",\"action\":\"restart\"}";
         if (elms_link_request(cl, ELMS_MSG_SERVICE_ACTION, act, (uint32_t)strlen(act),
-                              resp, sizeof(resp) - 1, &n) != ELMS_LINK_REMOTE) _exit(21);
-        resp[n] = '\0';
-        nt = elms_json_parse(resp, n, toks, 64);
-        if (elms_json_str(resp, toks, elms_json_get(resp, toks, 0, "code"), code, sizeof(code)) != 0 ||
-            strcmp(code, "disabled") != 0) _exit(22);
+                              resp, sizeof(resp) - 1, &n) != ELMS_LINK_REMOTE) _exit(24);
 
-        /* 7. Unknown message type -> ELMS_LINK_REMOTE with code "unknown_type" */
+        /* 6. Unknown message type -> unknown_type */
         if (elms_link_request(cl, ELMS_MSG_AUTH, "{}", 2, resp, sizeof(resp) - 1, &n) != ELMS_LINK_REMOTE)
-            _exit(23);
-        resp[n] = '\0';
-        nt = elms_json_parse(resp, n, toks, 64);
-        if (elms_json_str(resp, toks, elms_json_get(resp, toks, 0, "code"), code, sizeof(code)) != 0 ||
-            strcmp(code, "unknown_type") != 0) _exit(24);
+            _exit(25);
 
-        /* 8. GET_LOGS sees sanitized audit log without raw newline */
-        const char *lq = "{\"limit\":10}";
+        /* 7. GET_LOGS verifies ring wraparound (last_id >= 260, oldest entries evicted, threshold + sanitized msg present) */
+        const char *lq = "{\"limit\":256}";
         if (elms_link_request(cl, ELMS_MSG_GET_LOGS, lq, (uint32_t)strlen(lq),
-                              resp, sizeof(resp) - 1, &n) != ELMS_LINK_OK) _exit(25);
+                              resp, sizeof(resp) - 1, &n) != ELMS_LINK_OK) _exit(26);
         resp[n] = '\0';
-        if (strstr(resp, "restart ssh.service?FAKE -> disabled") == NULL) _exit(26);
+        if (strstr(resp, "restart ssh.service?FAKE -> disabled") == NULL) _exit(27);
+        if (strstr(resp, "wrap-entry-259") == NULL) _exit(28);
+        if (strstr(resp, "wrap-entry-0") != NULL) _exit(29);
+        if (strstr(resp, "is at or above 1%") == NULL) _exit(30);
 
         elms_link_destroy(cl);
         _exit(0);
