@@ -166,8 +166,11 @@ int main(int argc, char *argv[])
         (void)chown(sock_path, 0, grp->gr_gid);
     chmod(sock_path, 0660);
 
-    signal(SIGINT, on_sig);
-    signal(SIGTERM, on_sig);
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = on_sig;
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
 
     while (!g_stop) {
