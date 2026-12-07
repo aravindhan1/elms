@@ -33,7 +33,7 @@ int main(void)
     CHECK(elms_loop_init(&loop) == 0);
     /* Set mem_warn = 1.0% with alert_samples = 2 so normal RAM triggers hysteresis alert */
     CHECK(elms_config_parse(
-        "[agent]\ndevice_id = TEST-PI\nbind = 127.0.0.1\nlisten_port = 5597\nsample_interval_ms = 50\n"
+        "[agent]\ndevice_id = TEST-PI\nbind = 127.0.0.1\nlisten_port = 5597\nsample_interval_ms = 100\n"
         "[thresholds]\nmem_warn = 1\nalert_samples = 2\n"
         "[services]\nssh.service = status\n"
         "[security]\nallow_service_actions = no\n", &cfg, err, sizeof(err)) == 0);
@@ -46,7 +46,7 @@ int main(void)
 
     /* Pump 3 sample ticks (150 ms) to trigger the 2-sample memory threshold alert */
     for (int i = 0; i < 6; i++)
-        elms_loop_run_once(&loop, 35);
+        elms_loop_run_once(&loop, 60);
 
     /* Fill 260 log entries to force 256-entry ring wraparound */
     for (int i = 0; i < 260; i++)
