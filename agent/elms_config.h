@@ -21,6 +21,15 @@ typedef struct {
     double   cpu_warn, mem_warn, disk_crit;
     int      alert_samples;
     int      allow_service_actions;
+    char     auth_token[132];
+    int      auth_timeout_ms;
+    char     audit_log[256];
+    char     helper_sock[256];
+    int      tls_enabled;
+    int      tls_require_client_cert;
+    char     tls_ca_cert[256];
+    char     tls_cert_file[256];
+    char     tls_key_file[256];
     char     svc_name[ELMS_CFG_MAX_SERVICES][64];
     unsigned svc_allowed[ELMS_CFG_MAX_SERVICES];   /* ELMS_CFG_SVC_* bits; 0 = status only */
     int      n_services;

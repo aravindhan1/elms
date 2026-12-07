@@ -36,10 +36,18 @@ int elms_conn_init(elms_conn_t *c, int fd, size_t max_payload, size_t out_cap)
     return 0;
 }
 
+void elms_conn_set_tls(elms_conn_t *c, elms_tls_conn_t *tls)
+{
+    if (c != NULL)
+        c->tls = tls;
+}
+
 void elms_conn_close(elms_conn_t *c)
 {
     if (c == NULL)
         return;
+    if (c->tls != NULL)
+        elms_tls_free(c->tls);
     if (c->fd >= 0)
         close(c->fd);
     free(c->in);
@@ -93,14 +101,25 @@ int elms_conn_flush(elms_conn_t *c, int *pending)
         return ELMS_CONN_ERR;
 
     while (c->out_off < c->out_len) {
-        ssize_t w = send(c->fd, c->out + c->out_off,
-                         c->out_len - c->out_off, MSG_NOSIGNAL);
-        if (w < 0) {
-            if (errno == EINTR)
-                continue;
-            if (errno == EAGAIN || errno == EWOULDBLOCK)
-                break;                  /* socket full: wait for "writable" */
-            return ELMS_CONN_ERR;
+        ssize_t w;
+        if (c->tls != NULL) {
+            int want_io = 0;
+            w = elms_tls_write(c->tls, c->out + c->out_off, c->out_len - c->out_off, &want_io);
+            if (w < 0) {
+                if (want_io)
+                    break;
+                return ELMS_CONN_ERR;
+            }
+        } else {
+            w = send(c->fd, c->out + c->out_off,
+                     c->out_len - c->out_off, MSG_NOSIGNAL);
+            if (w < 0) {
+                if (errno == EINTR)
+                    continue;
+                if (errno == EAGAIN || errno == EWOULDBLOCK)
+                    break;              /* socket full: wait for "writable" */
+                return ELMS_CONN_ERR;
+            }
         }
         c->out_off += (size_t)w;
     }
@@ -129,14 +148,27 @@ int elms_conn_fill(elms_conn_t *c)
     if (room == 0)
         return ELMS_CONN_OK;            /* caller must take frames out first */
 
-    ssize_t n = recv(c->fd, c->in + c->in_len, room, 0);
-    if (n < 0) {
-        if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
-            return ELMS_CONN_OK;
-        return ELMS_CONN_ERR;
+    ssize_t n;
+    if (c->tls != NULL) {
+        int want_io = 0;
+        n = elms_tls_read(c->tls, c->in + c->in_len, room, &want_io);
+        if (n < 0) {
+            if (want_io)
+                return ELMS_CONN_OK;
+            return ELMS_CONN_ERR;
+        }
+        if (n == 0)
+            return ELMS_CONN_CLOSED;
+    } else {
+        n = recv(c->fd, c->in + c->in_len, room, 0);
+        if (n < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
+                return ELMS_CONN_OK;
+            return ELMS_CONN_ERR;
+        }
+        if (n == 0)
+            return ELMS_CONN_CLOSED;
     }
-    if (n == 0)
-        return ELMS_CONN_CLOSED;
 
     c->in_len += (size_t)n;
     c->last_rx_ms = elms_now_ms();

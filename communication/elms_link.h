@@ -6,6 +6,8 @@
 
 #include "elms_conn.h"
 #include "elms_proto.h"
+#include "elms_tls.h"
+#include "elms_tls.h"
 
 #define ELMS_LINK_OK         0
 #define ELMS_LINK_ERR       (-1)    /* bad argument, or a connect attempt failed */
@@ -30,6 +32,11 @@ typedef struct {
     int         dead_ms;            /* 0 = 3 x keepalive: no bytes at all => dead */
     int         backoff_base_ms;    /* 0 = 500 */
     int         backoff_max_ms;     /* 0 = 8000 (the centre; jitter adds 20%) */
+    int         tls_enabled;
+    const char *ca_file;
+    const char *cert_file;
+    const char *key_file;
+    const char *auth_token;
     /* Called for every EVENT frame. NOT re-entrant: do not call back into the
      * link from here. msg->payload is valid only during the call. */
     void      (*on_event)(const elms_msg_t *msg, void *arg);

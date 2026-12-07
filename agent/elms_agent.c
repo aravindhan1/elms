@@ -7,11 +7,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/timerfd.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 
+#include "elms_audit.h"
+#include "elms_auth.h"
 #include "elms_json.h"
+#include "elms_tls.h"
 #include "elms_network.h"
 #include "elms_process.h"
 #include "elms_server.h"
@@ -36,9 +41,17 @@ typedef struct {
 typedef struct { double warn; int above, active; } thresh_t;
 typedef struct { char name[ELMS_IFNAME_MAX]; int up, running; } ifstate_t;
 
+typedef struct {
+    int       authed;
+    long long connect_ms;
+    char      client_name[32];
+} client_auth_t;
+
 struct elms_agent {
     elms_config_t       cfg;
     elms_loop_t        *loop;
+    elms_tls_ctx_t     *tls_ctx;
+    elms_audit_t       *audit;
     elms_server_t      *srv;
     int                 tfd, nlfd;
     elms_watch_t       *tw, *nw;
@@ -167,6 +180,104 @@ static void sanitize(char *s)
 }
 
 /* ---------------- request handlers ---------------- */
+
+static int call_helper(const char *sock_path, const char *svc, const char *act,
+                       char *state_out, size_t state_cap, char *err_code, size_t code_cap)
+{
+    int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+    if (fd < 0)
+        return -1;
+
+    struct timeval tv = { .tv_sec = 4, .tv_usec = 0 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", sock_path);
+
+    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        close(fd);
+        return -1;
+    }
+
+    char req[160], resp[256];
+    elms_jw_t w;
+    elms_jw_init(&w, req, sizeof(req));
+    elms_jw_obj_begin(&w);
+    elms_jw_kstr(&w, "service", svc);
+    elms_jw_kstr(&w, "action", act);
+    elms_jw_obj_end(&w);
+    int qn = elms_jw_finish(&w);
+    if (qn <= 0 || send(fd, req, (size_t)qn, MSG_NOSIGNAL) != qn) {
+        close(fd);
+        return -1;
+    }
+
+    ssize_t rn = recv(fd, resp, sizeof(resp) - 1, 0);
+    close(fd);
+    if (rn <= 0)
+        return -1;
+    resp[rn] = '\0';
+
+    elms_jtok_t tk[16];
+    int nt = elms_json_parse(resp, (size_t)rn, tk, 16);
+    int ok = 0, vok = (nt >= 1) ? elms_json_get(resp, tk, 0, "ok") : -1;
+    if (vok < 0 || elms_json_bool(resp, tk, vok, &ok) != 0)
+        return -1;
+    if (ok) {
+        int vst = elms_json_get(resp, tk, 0, "state");
+        if (vst < 0 || elms_json_str(resp, tk, vst, state_out, state_cap) != 0)
+            snprintf(state_out, state_cap, "unknown");
+        return 0;
+    }
+    int vc = elms_json_get(resp, tk, 0, "code");
+    if (vc < 0 || elms_json_str(resp, tk, vc, err_code, code_cap) != 0)
+        snprintf(err_code, code_cap, "failed");
+    return 1;
+}
+
+static void h_auth(elms_agent_t *a, elms_client_t *c, const elms_msg_t *m)
+{
+    client_auth_t *ca = elms_client_user(c);
+    elms_jtok_t tk[16];
+    const char *s = (const char *)m->payload;
+    char tok[132], cli[32] = "cli";
+    int nt, vt;
+
+    if (parse_req(m, tk, &nt) != 0 || nt == 0 ||
+        (vt = elms_json_get(s, tk, 0, "token")) < 0 ||
+        elms_json_str(s, tk, vt, tok, sizeof(tok)) != 0) {
+        send_error(c, m->request_id, "bad_request", "need {\"token\":\"..\"}");
+        return;
+    }
+    int vc = elms_json_get(s, tk, 0, "client");
+    if (vc >= 0 && elms_json_str(s, tk, vc, cli, sizeof(cli)) == 0)
+        sanitize(cli);
+
+    if (!elms_auth_verify_token(a->cfg.auth_token, tok)) {
+        elms_audit_write(a->audit, 1, elms_client_peer(c), cli, "auth", "invalid token", "denied");
+        logf_(a, "warning", "agent", 0, "authentication failed from %s", elms_client_peer(c));
+        send_error(c, m->request_id, "unauthorized", "invalid token");
+        elms_client_close(c);
+        return;
+    }
+
+    if (ca != NULL) {
+        ca->authed = 1;
+        snprintf(ca->client_name, sizeof(ca->client_name), "%s", cli);
+    }
+    elms_audit_write(a->audit, 0, elms_client_peer(c), cli, "auth", "token verified", "ok");
+
+    elms_jw_t w;
+    elms_jw_init(&w, g_resp, sizeof(g_resp));
+    elms_jw_obj_begin(&w);
+    elms_jw_kbool(&w, "authenticated", 1);
+    elms_jw_kstr(&w, "device_id", a->cfg.device_id);
+    elms_jw_obj_end(&w);
+    send_json(c, m->request_id, ELMS_MSG_AUTH, &w);
+}
 
 static void h_hello(elms_agent_t *a, elms_client_t *c, uint32_t id)
 {
@@ -391,42 +502,63 @@ static void h_action(elms_agent_t *a, elms_client_t *c, const elms_msg_t *m)
     sanitize(svc);                              /* these strings reach the log */
     sanitize(act);
 
+    client_auth_t *ca = elms_client_user(c);
+    const char *cname = (ca && ca->client_name[0]) ? ca->client_name : "-";
     const char *result = "failed";
+    char st_buf[32] = "unknown";
+
+    if (strcmp(act, "start") != 0 && strcmp(act, "stop") != 0 && strcmp(act, "restart") != 0) {
+        bad(c, m, "action must be start, stop or restart");
+        return;
+    }
+
     if (!a->cfg.allow_service_actions) {
         result = "disabled";
-    } else {
-        int rc;
-        if      (strcmp(act, "start") == 0)   rc = elms_svc_action(svc, ELMS_SVC_START);
-        else if (strcmp(act, "stop") == 0)    rc = elms_svc_action(svc, ELMS_SVC_STOP);
-        else if (strcmp(act, "restart") == 0) rc = elms_svc_action(svc, ELMS_SVC_RESTART);
-        else {
-            bad(c, m, "action must be start, stop or restart");
-            return;
+    } else if (a->cfg.helper_sock[0] != '\0') {
+        char ecode[32] = "failed";
+        int hrc = call_helper(a->cfg.helper_sock, svc, act, st_buf, sizeof(st_buf), ecode, sizeof(ecode));
+        if (hrc == 0) {
+            result = "ok";
+        } else if (hrc == 1) {
+            snprintf(st_buf, sizeof(st_buf), "%s", ecode);
+            result = st_buf;
+        } else {
+            result = "failed";
         }
+    } else {
+        int rc = (strcmp(act, "start") == 0) ? elms_svc_action(svc, ELMS_SVC_START)
+               : (strcmp(act, "stop") == 0)  ? elms_svc_action(svc, ELMS_SVC_STOP)
+               :                               elms_svc_action(svc, ELMS_SVC_RESTART);
         result = (rc == ELMS_SVC_OK) ? "ok" : (rc == ELMS_SVC_DENIED) ? "denied" : "failed";
+        if (rc == ELMS_SVC_OK) {
+            elms_svc_state_t st = ELMS_SVC_UNKNOWN;
+            elms_svc_status(svc, &st);
+            snprintf(st_buf, sizeof(st_buf), "%s", elms_svc_state_str(st));
+        }
     }
 
     int ok = (strcmp(result, "ok") == 0);
+    char detail[96];
+    snprintf(detail, sizeof(detail), "%s %s", act, svc);
+    elms_audit_write(a->audit, 1, elms_client_peer(c), cname, "service_action", detail, result);
     logf_(a, ok ? "info" : "warning", "svc", 1, "%s: %s %s -> %s",
-          elms_client_peer(c), act, svc, result);       /* audit trail */
+          elms_client_peer(c), act, svc, result);
 
     if (!ok) {
         const char *msg = strcmp(result, "disabled") == 0 ? "service actions are disabled on this agent"
                         : strcmp(result, "denied") == 0   ? "not permitted for this service"
-                        :                                   "systemctl failed";
+                        :                                   "service action failed";
         send_error(c, m->request_id, result, msg);
         return;
     }
 
-    elms_svc_state_t st = ELMS_SVC_UNKNOWN;
     elms_jw_t w;
-    elms_svc_status(svc, &st);
     elms_jw_init(&w, g_resp, sizeof(g_resp));
     elms_jw_obj_begin(&w);
     elms_jw_kstr(&w, "service", svc);
     elms_jw_kstr(&w, "action", act);
     elms_jw_kstr(&w, "result", "ok");
-    elms_jw_kstr(&w, "state", elms_svc_state_str(st));
+    elms_jw_kstr(&w, "state", st_buf);
     elms_jw_obj_end(&w);
     send_json(c, m->request_id, ELMS_MSG_SERVICE_ACTION, &w);
 }
@@ -482,9 +614,23 @@ static void h_logs(elms_agent_t *a, elms_client_t *c, const elms_msg_t *m)
 static void on_message(elms_client_t *c, const elms_msg_t *m, void *arg)
 {
     elms_agent_t *a = arg;
+    client_auth_t *ca = elms_client_user(c);
 
     if (m->flags & ELMS_FLAG_RESPONSE)
         return;                                 /* controllers only send requests */
+    if (m->type == ELMS_MSG_AUTH) {
+        if (a->cfg.auth_token[0] == '\0') {
+            send_error(c, m->request_id, "unknown_type", "authentication not configured");
+            return;
+        }
+        h_auth(a, c, m);
+        return;
+    }
+    if (a->cfg.auth_token[0] != '\0' && (ca == NULL || !ca->authed)) {
+        send_error(c, m->request_id, "unauthorized", "authenticate first");
+        elms_client_close(c);
+        return;
+    }
     switch (m->type) {
     case ELMS_MSG_HELLO:          h_hello(a, c, m->request_id);    break;
     case ELMS_MSG_GET_SYSINFO:    h_sysinfo(a, c, m->request_id);  break;
@@ -500,11 +646,20 @@ static void on_message(elms_client_t *c, const elms_msg_t *m, void *arg)
 
 static void on_connect(elms_client_t *c, void *arg)
 {
+    elms_agent_t *a = arg;
+    client_auth_t *ca = calloc(1, sizeof(*ca));
+    if (ca != NULL) {
+        ca->connect_ms = elms_now_ms();
+        ca->authed = (a->cfg.auth_token[0] == '\0');
+        elms_client_set_user(c, ca);
+    }
     logf_(arg, "info", "agent", 0, "client %s connected", elms_client_peer(c));
 }
 
 static void on_close(elms_client_t *c, elms_close_reason_t why, void *arg)
 {
+    free(elms_client_user(c));
+    elms_client_set_user(c, NULL);
     const char *sev = (why == ELMS_CLOSE_PROTOCOL || why == ELMS_CLOSE_SLOW) ? "warning" : "info";
     logf_(arg, sev, "agent", 0, "client %s closed (%s)", elms_client_peer(c),
           elms_close_reason_str(why));
@@ -707,6 +862,17 @@ elms_agent_t *elms_agent_create(elms_loop_t *loop, const elms_config_t *cfg)
     net_refresh(a);
     net_open(a);                                /* not fatal: the agent still works */
 
+    if (a->cfg.audit_log[0] != '\0')
+        a->audit = elms_audit_open(a->cfg.audit_log);
+    if (a->cfg.tls_enabled) {
+        elms_tls_cfg_t tc = { 1, a->cfg.tls_ca_cert[0] ? a->cfg.tls_ca_cert : NULL,
+                              a->cfg.tls_cert_file, a->cfg.tls_key_file,
+                              a->cfg.tls_require_client_cert };
+        a->tls_ctx = elms_tls_ctx_create(&tc);
+        if (a->tls_ctx == NULL)
+            goto fail;
+    }
+
     elms_server_cfg_t sc;
     memset(&sc, 0, sizeof(sc));
     sc.bind_ip = a->cfg.bind_ip[0] ? a->cfg.bind_ip : NULL;
@@ -714,6 +880,7 @@ elms_agent_t *elms_agent_create(elms_loop_t *loop, const elms_config_t *cfg)
     sc.max_clients = a->cfg.max_clients;
     sc.max_request_payload = 4096;
     sc.idle_timeout_ms = a->cfg.idle_timeout_ms;
+    sc.tls_ctx = a->tls_ctx;
     sc.on_connect = on_connect;
     sc.on_message = on_message;
     sc.on_close = on_close;
@@ -751,6 +918,8 @@ void elms_agent_destroy(elms_agent_t *a)
         return;
     elms_server_destroy(a->srv);                /* closes the clients first */
     a->srv = NULL;
+    elms_tls_ctx_destroy(a->tls_ctx);
+    elms_audit_close(a->audit);
     if (a->tw != NULL)
         elms_loop_del(a->loop, a->tw);
     if (a->tfd >= 0)

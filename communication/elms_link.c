@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 
 #include "elms_link.h"
+#include "elms_json.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -20,6 +21,11 @@
 struct elms_link {
     elms_link_cfg_t   cfg;
     char              ip[INET_ADDRSTRLEN];
+    char              ca_file[256];
+    char              cert_file[256];
+    char              key_file[256];
+    char              auth_token[132];
+    elms_tls_ctx_t   *tls_ctx;
     elms_conn_t       conn;
     int               up;
     uint32_t          next_id;
@@ -62,6 +68,18 @@ elms_link_t *elms_link_create(const elms_link_cfg_t *cfg)
     l->cfg = *cfg;
     snprintf(l->ip, sizeof(l->ip), "%s", cfg->ip);
     l->cfg.ip = l->ip;
+    if (cfg->ca_file != NULL)   { snprintf(l->ca_file, sizeof(l->ca_file), "%s", cfg->ca_file);     l->cfg.ca_file = l->ca_file; }
+    if (cfg->cert_file != NULL) { snprintf(l->cert_file, sizeof(l->cert_file), "%s", cfg->cert_file); l->cfg.cert_file = l->cert_file; }
+    if (cfg->key_file != NULL)  { snprintf(l->key_file, sizeof(l->key_file), "%s", cfg->key_file);   l->cfg.key_file = l->key_file; }
+    if (cfg->auth_token != NULL){ snprintf(l->auth_token, sizeof(l->auth_token), "%s", cfg->auth_token); l->cfg.auth_token = l->auth_token; }
+    if (l->cfg.tls_enabled) {
+        elms_tls_cfg_t tc = { 0, l->cfg.ca_file, l->cfg.cert_file, l->cfg.key_file, l->cfg.ca_file != NULL };
+        l->tls_ctx = elms_tls_ctx_create(&tc);
+        if (l->tls_ctx == NULL) {
+            free(l);
+            return NULL;
+        }
+    }
 
     if (l->cfg.connect_timeout_ms <= 0)  l->cfg.connect_timeout_ms = 3000;
     if (l->cfg.request_timeout_ms <= 0)  l->cfg.request_timeout_ms = 5000;
@@ -90,6 +108,7 @@ void elms_link_destroy(elms_link_t *l)
     if (l == NULL)
         return;
     drop(l);
+    elms_tls_ctx_destroy(l->tls_ctx);
     free(l);
 }
 
@@ -186,6 +205,28 @@ int elms_link_ensure(elms_link_t *l, int *retry_in_ms)
         close(fd);
         fd = -1;
     }
+    if (fd >= 0 && l->tls_ctx != NULL) {
+        elms_tls_conn_t *tc = elms_tls_attach(l->tls_ctx, fd);
+        if (tc == NULL) {
+            elms_conn_close(&l->conn);
+            fd = -1;
+        } else {
+            elms_conn_set_tls(&l->conn, tc);
+            long long hs_end = elms_now_ms() + l->cfg.connect_timeout_ms;
+            for (;;) {
+                int hr = elms_tls_handshake(tc);
+                if (hr == ELMS_TLS_OK)
+                    break;
+                if (hr != ELMS_TLS_WANT_IO || elms_now_ms() >= hs_end) {
+                    elms_conn_close(&l->conn);
+                    fd = -1;
+                    break;
+                }
+                struct pollfd p = { .fd = fd, .events = POLLIN | POLLOUT };
+                (void)poll(&p, 1, 20);
+            }
+        }
+    }
 
     if (fd < 0) {
         l->conn.fd = -1;
@@ -202,6 +243,23 @@ int elms_link_ensure(elms_link_t *l, int *retry_in_ms)
     l->next_try_ms = 0;
     l->last_ping_ms = 0;
     l->st.connects++;
+
+    if (l->auth_token[0] != '\0') {
+        char req[256], resp[256];
+        uint32_t rlen = 0;
+        elms_jw_t w;
+        elms_jw_init(&w, req, sizeof(req));
+        elms_jw_obj_begin(&w);
+        elms_jw_kstr(&w, "token", l->auth_token);
+        elms_jw_kstr(&w, "client", "elms-cli");
+        elms_jw_obj_end(&w);
+        int qn = elms_jw_finish(&w);
+        if (qn <= 0 || elms_link_request(l, ELMS_MSG_AUTH, req, (uint32_t)qn,
+                                         resp, sizeof(resp), &rlen) != ELMS_LINK_OK) {
+            drop(l);
+            return ELMS_LINK_ERR;
+        }
+    }
     return ELMS_LINK_OK;
 }
 

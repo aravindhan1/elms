@@ -453,7 +453,7 @@ static int cmd_ping(int argc, char **argv)
 static void usage(FILE *f)
 {
     fprintf(f,
-        "usage: elms-cli [-p port] [-t timeout_ms] [-j] <host[:port]> <command> [args]\n\n"
+        "usage: elms-cli [-p port] [-t timeout_ms] [-k token] [-a ca.crt] [-c cli.crt] [-K cli.key] [-j] <host[:port]> <command> [args]\n\n"
         "  info                          device id and agent version\n"
         "  system-info                   CPU, RAM, temperature, load, uptime, disks\n"
         "  network                       interfaces, addresses, link state, traffic\n"
@@ -489,11 +489,19 @@ int main(int argc, char *argv[])
 {
     int port = 5555, timeout_ms = 5000, opt;
     char host[256], ip[INET_ADDRSTRLEN];
+    const char *token = getenv("ELMS_TOKEN");
+    const char *ca_file = getenv("ELMS_CA");
+    const char *cert_file = getenv("ELMS_CERT");
+    const char *key_file = getenv("ELMS_KEY");
 
-    while ((opt = getopt(argc, argv, "+p:t:jh")) != -1) {
+    while ((opt = getopt(argc, argv, "+p:t:k:a:c:K:jh")) != -1) {
         switch (opt) {
         case 'p': port = atoi(optarg); break;
         case 't': timeout_ms = atoi(optarg); break;
+        case 'k': token = optarg; break;
+        case 'a': ca_file = optarg; break;
+        case 'c': cert_file = optarg; break;
+        case 'K': key_file = optarg; break;
         case 'j': g_raw = 1; break;
         case 'h': usage(stdout); return 0;
         default:  usage(stderr); return RC_USAGE;
@@ -521,6 +529,11 @@ int main(int argc, char *argv[])
     cfg.port = port;
     cfg.request_timeout_ms = timeout_ms;
     cfg.on_event = on_event;
+    cfg.auth_token = token;
+    cfg.ca_file = ca_file;
+    cfg.cert_file = cert_file;
+    cfg.key_file = key_file;
+    cfg.tls_enabled = (ca_file != NULL || cert_file != NULL || key_file != NULL);
     g_link = elms_link_create(&cfg);
     if (g_link == NULL) {
         fprintf(stderr, "bad address or port\n");

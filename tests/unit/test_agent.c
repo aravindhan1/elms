@@ -153,6 +153,110 @@ int main(void)
     CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
 
     elms_agent_destroy(ag);
+
+    /* --- Section 6 End-to-End: Mutual TLS + AUTH + Unauthorized Rejection + Audit Log --- */
+    {
+        char tdir[64], cmd[256], ca[96], scrt[96], skey[96], ccrt[96], ckey[96], audp[96], cfgs[1024];
+        int pself = (int)getpid();
+        snprintf(tdir, sizeof(tdir), "/tmp/elms_ag_tls_%d", pself);
+        snprintf(audp, sizeof(audp), "/tmp/elms_ag_aud_%d.jsonl", pself);
+        snprintf(cmd, sizeof(cmd), "./scripts/gen-certs.sh %s 127.0.0.1 >/dev/null 2>&1", tdir);
+        CHECK(system(cmd) == 0);
+        snprintf(ca, sizeof(ca), "%s/ca.crt", tdir);
+        snprintf(scrt, sizeof(scrt), "%s/agent.crt", tdir);
+        snprintf(skey, sizeof(skey), "%s/agent.key", tdir);
+        snprintf(ccrt, sizeof(ccrt), "%s/cli.crt", tdir);
+        snprintf(ckey, sizeof(ckey), "%s/cli.key", tdir);
+
+        const char *tok = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        snprintf(cfgs, sizeof(cfgs),
+                 "[agent]\ndevice_id = TLS-PI\nbind = 127.0.0.1\nlisten_port = 5598\n"
+                 "[tls]\nenabled = yes\nca_cert = %s\ncert_file = %s\nkey_file = %s\nrequire_client_cert = yes\n"
+                 "[security]\nallow_service_actions = no\nauth_token = %s\naudit_log = %s\n",
+                 ca, scrt, skey, tok, audp);
+
+        elms_config_t tcfg;
+        CHECK(elms_config_parse(cfgs, &tcfg, err, sizeof(err)) == 0);
+        tcfg.port = 0;
+
+        elms_agent_t *tag = elms_agent_create(&loop, &tcfg);
+        CHECK(tag != NULL);
+        int tport = elms_agent_port(tag);
+        CHECK(tport > 0);
+
+        fflush(NULL);
+        pid_t cpid = fork();
+        if (cpid == 0) {
+            char resp[4096];
+            uint32_t n = 0;
+            int retry = 0;
+
+            /* A. Valid TLS cert but NO auth_token -> GET_SYSINFO must fail with ELMS_LINK_REMOTE ("unauthorized") */
+            elms_link_cfg_t noauth = { 0 };
+            noauth.ip = "127.0.0.1";
+            noauth.port = tport;
+            noauth.tls_enabled = 1;
+            noauth.ca_file = ca;
+            noauth.cert_file = ccrt;
+            noauth.key_file = ckey;
+            elms_link_t *l1 = elms_link_create(&noauth);
+            if (!l1 || elms_link_ensure(l1, &retry) != ELMS_LINK_OK) _exit(40);
+            if (elms_link_request(l1, ELMS_MSG_GET_SYSINFO, NULL, 0, resp, sizeof(resp) - 1, &n) != ELMS_LINK_REMOTE)
+                _exit(41);
+            resp[n] = '\0';
+            if (strstr(resp, "unauthorized") == NULL) _exit(42);
+            elms_link_destroy(l1);
+
+            /* B. Wrong auth_token -> elms_link_ensure must fail */
+            elms_link_cfg_t badtok = noauth;
+            badtok.auth_token = "deadbeef";
+            elms_link_t *l2 = elms_link_create(&badtok);
+            if (!l2 || elms_link_ensure(l2, &retry) == ELMS_LINK_OK) _exit(43);
+            elms_link_destroy(l2);
+
+            /* C. Valid TLS cert + valid auth_token -> HELLO succeeds */
+            elms_link_cfg_t good = noauth;
+            good.auth_token = tok;
+            elms_link_t *l3 = elms_link_create(&good);
+            if (!l3 || elms_link_ensure(l3, &retry) != ELMS_LINK_OK) _exit(44);
+            const char *hi = "{\"client\":\"sec6-test\",\"proto\":1}";
+            if (elms_link_request(l3, ELMS_MSG_HELLO, hi, (uint32_t)strlen(hi), resp, sizeof(resp) - 1, &n) != ELMS_LINK_OK)
+                _exit(45);
+            resp[n] = '\0';
+            if (strstr(resp, "TLS-PI") == NULL) _exit(46);
+            elms_link_destroy(l3);
+            _exit(0);
+        }
+
+        int st2 = 0, r2 = 0;
+        for (int i = 0; i < 400; i++) {
+            elms_loop_run_once(&loop, 5);
+            if (waitpid(cpid, &st2, WNOHANG) == cpid) { r2 = 1; break; }
+        }
+        if (!r2) waitpid(cpid, &st2, 0);
+        if (!WIFEXITED(st2) || WEXITSTATUS(st2) != 0)
+            printf("TLS child exit status: %d\n", WIFEXITED(st2) ? WEXITSTATUS(st2) : -1);
+        CHECK(WIFEXITED(st2) && WEXITSTATUS(st2) == 0);
+
+        elms_agent_destroy(tag);
+
+        /* Verify persistent JSONL audit log captured both failed and successful auth */
+        FILE *af = fopen(audp, "r");
+        CHECK(af != NULL);
+        char abuf[2048] = {0};
+        if (af != NULL) {
+            size_t nr = fread(abuf, 1, sizeof(abuf) - 1, af);
+            abuf[nr] = '\0';
+            fclose(af);
+        }
+        CHECK(strstr(abuf, "\"result\":\"denied\"") != NULL);
+        CHECK(strstr(abuf, "\"result\":\"ok\"") != NULL);
+
+        unlink(audp);
+        snprintf(cmd, sizeof(cmd), "rm -rf %s", tdir);
+        (void)system(cmd);
+    }
+
     elms_loop_close(&loop);
     printf("%d checks, %d failed\n", g_run, g_fail);
     return g_fail != 0;

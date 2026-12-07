@@ -45,6 +45,7 @@ void elms_config_defaults(elms_config_t *c)
     c->mem_warn = 80;
     c->disk_crit = 90;
     c->alert_samples = 5;
+    c->auth_timeout_ms = 5000;
 }
 
 static char *trim(char *s)
@@ -117,7 +118,7 @@ static int valid_mount(const char *s)
     return 1;
 }
 
-enum { S_NONE, S_AGENT, S_THRESH, S_DISKS, S_SERVICES, S_SECURITY };
+enum { S_NONE, S_AGENT, S_THRESH, S_DISKS, S_SERVICES, S_SECURITY, S_TLS };
 
 #define NUM(field, lo, hi) \
     do { \
@@ -170,6 +171,7 @@ int elms_config_parse(const char *text, elms_config_t *c, char *err, size_t errl
             else if (strcmp(name, "disks") == 0)      sec = S_DISKS;
             else if (strcmp(name, "services") == 0)   sec = S_SERVICES;
             else if (strcmp(name, "security") == 0)   sec = S_SECURITY;
+            else if (strcmp(name, "tls") == 0)        sec = S_TLS;
             else return fail(err, errlen, lineno, "unknown section '%s'", name);
             continue;
         }
@@ -253,12 +255,42 @@ int elms_config_parse(const char *text, elms_config_t *c, char *err, size_t errl
                 return fail(err, errlen, lineno, "list at least 'status'");
             snprintf(c->svc_name[c->n_services], sizeof(c->svc_name[0]), "%s", key);
             c->svc_allowed[c->n_services++] = bits;
-        } else {                                /* S_SECURITY */
-            if (strcmp(key, "allow_service_actions") != 0)
+        } else if (sec == S_SECURITY) {
+            if (strcmp(key, "allow_service_actions") == 0) {
+                if (strcmp(val, "yes") == 0)       c->allow_service_actions = 1;
+                else if (strcmp(val, "no") == 0)   c->allow_service_actions = 0;
+                else return fail(err, errlen, lineno, "expected yes or no");
+            } else if (strcmp(key, "auth_token") == 0) {
+                if (strlen(val) > 128)
+                    return fail(err, errlen, lineno, "auth_token too long");
+                snprintf(c->auth_token, sizeof(c->auth_token), "%s", val);
+            } else if (strcmp(key, "auth_timeout_ms") == 0) {
+                NUM(auth_timeout_ms, 100, 60000);
+            } else if (strcmp(key, "audit_log") == 0) {
+                snprintf(c->audit_log, sizeof(c->audit_log), "%s", val);
+            } else if (strcmp(key, "helper_sock") == 0) {
+                snprintf(c->helper_sock, sizeof(c->helper_sock), "%s", val);
+            } else {
                 return fail(err, errlen, lineno, "unknown key '%s'", key);
-            if (strcmp(val, "yes") == 0)       c->allow_service_actions = 1;
-            else if (strcmp(val, "no") == 0)   c->allow_service_actions = 0;
-            else return fail(err, errlen, lineno, "expected yes or no");
+            }
+        } else {                                /* S_TLS */
+            if (strcmp(key, "enabled") == 0) {
+                if (strcmp(val, "yes") == 0)       c->tls_enabled = 1;
+                else if (strcmp(val, "no") == 0)   c->tls_enabled = 0;
+                else return fail(err, errlen, lineno, "expected yes or no");
+            } else if (strcmp(key, "require_client_cert") == 0) {
+                if (strcmp(val, "yes") == 0)       c->tls_require_client_cert = 1;
+                else if (strcmp(val, "no") == 0)   c->tls_require_client_cert = 0;
+                else return fail(err, errlen, lineno, "expected yes or no");
+            } else if (strcmp(key, "ca_cert") == 0) {
+                snprintf(c->tls_ca_cert, sizeof(c->tls_ca_cert), "%s", val);
+            } else if (strcmp(key, "cert_file") == 0) {
+                snprintf(c->tls_cert_file, sizeof(c->tls_cert_file), "%s", val);
+            } else if (strcmp(key, "key_file") == 0) {
+                snprintf(c->tls_key_file, sizeof(c->tls_key_file), "%s", val);
+            } else {
+                return fail(err, errlen, lineno, "unknown key '%s'", key);
+            }
         }
     }
     return 0;

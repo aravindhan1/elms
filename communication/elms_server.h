@@ -28,6 +28,7 @@ typedef struct {
     size_t      out_cap;                /* 0 = about 512 KB */
     int         idle_timeout_ms;        /* 0 = never */
     int         sweep_ms;               /* 0 = 1000: how often to check */
+    elms_tls_ctx_t *tls_ctx;            /* optional TLS context */
     void (*on_connect)(elms_client_t *c, void *arg);                    /* optional */
     void (*on_message)(elms_client_t *c, const elms_msg_t *msg, void *arg);
     void (*on_close)(elms_client_t *c, elms_close_reason_t why, void *arg); /* optional */
@@ -52,6 +53,7 @@ int  elms_client_send(elms_client_t *c, uint8_t type, uint8_t flags,
 void elms_client_close(elms_client_t *c);
 
 const char *elms_client_peer(const elms_client_t *c);           /* "ip:port" */
+int  elms_client_peer_cn(const elms_client_t *c, char *out, size_t cap);
 void  elms_client_set_user(elms_client_t *c, void *user);
 void *elms_client_user(const elms_client_t *c);
 

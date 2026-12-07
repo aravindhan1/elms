@@ -6,6 +6,7 @@
 
 #include "elms_proto.h"
 #include "elms_time.h"
+#include "elms_tls.h"
 
 #define ELMS_CONN_OK       0
 #define ELMS_CONN_CLOSED   1        /* peer closed the connection cleanly */
@@ -21,7 +22,10 @@ typedef struct {
     uint8_t  *out;
     size_t    out_off, out_len, out_cap;
     long long last_rx_ms;           /* for idle timeouts */
+    elms_tls_conn_t *tls;           /* optional TLS wrapper */
 } elms_conn_t;
+
+void elms_conn_set_tls(elms_conn_t *c, elms_tls_conn_t *tls);
 
 /* Takes ownership of fd (which should be non-blocking). Returns 0, or -1 on
  * bad arguments or out of memory (then the caller still owns fd). */

@@ -1,25 +1,37 @@
-# ELMS agent configuration. Unknown sections and keys are errors.
 [agent]
 device_id = RPI-001
-# bind = 192.168.1.50        # empty or absent: all interfaces
+bind = 0.0.0.0
 listen_port = 5555
 sample_interval_ms = 1000
-idle_timeout_ms = 30000
+idle_timeout_ms = 60000
 max_clients = 8
 
 [thresholds]
-cpu_warn = 85
+cpu_warn = 80
+cpu_crit = 95
 mem_warn = 80
-disk_crit = 90
+mem_crit = 92
+temp_warn = 75
+temp_crit = 85
 alert_samples = 5
 
 [disks]
-mounts = /
+/ = 80, 90
 
 [services]
-# name = status, start, stop, restart   ("status" is always allowed)
 ssh.service = status
+cron.service = status, restart
+
+[tls]
+enabled = yes
+ca_cert = /etc/elms/certs/ca.crt
+cert_file = /etc/elms/certs/agent.crt
+key_file = /etc/elms/certs/agent.key
+require_client_cert = yes
 
 [security]
-# No authentication yet (Section 6): keep this off except on a trusted lab network.
-allow_service_actions = no
+allow_service_actions = yes
+auth_token = REPLACE_WITH_64_HEX_TOKEN
+auth_timeout_ms = 5000
+audit_log = /var/log/elms/audit.log
+helper_sock = /run/elms/helper.sock

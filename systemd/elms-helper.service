@@ -1,0 +1,21 @@
+[Unit]
+Description=ELMS Privileged Service Helper
+Before=elms-agent.service
+
+[Service]
+Type=simple
+RuntimeDirectory=elms
+RuntimeDirectoryMode=0750
+LogsDirectory=elms
+LogsDirectoryMode=0750
+ExecStart=/usr/local/bin/elms-helper --config /etc/elms/agent.conf --sock /run/elms/helper.sock --audit /var/log/elms/audit.log
+User=root
+Group=elms
+Restart=on-failure
+RestartSec=2
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

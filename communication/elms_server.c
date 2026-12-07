@@ -185,6 +185,18 @@ static void on_client_event(int fd, uint32_t ev, void *arg)
     (void)fd;
     elms_client_t *c = arg;
 
+    if (c->conn.tls != NULL && !elms_tls_handshake_done(c->conn.tls)) {
+        int hr = elms_tls_handshake(c->conn.tls);
+        if (hr == ELMS_TLS_WANT_IO)
+            return;
+        if (hr != ELMS_TLS_OK) {
+            mark_close(c, ELMS_CLOSE_PROTOCOL);
+            destroy_client(c);
+            return;
+        }
+        c->conn.last_rx_ms = elms_now_ms();
+    }
+
     if (ev & EPOLLIN) {
         int r = elms_conn_fill(&c->conn);
         if (r == ELMS_CONN_CLOSED)
@@ -246,6 +258,15 @@ static void on_listen_event(int fd, uint32_t ev, void *arg)
             close(cfd);
             free(c);
             continue;
+        }
+        if (s->cfg.tls_ctx != NULL) {
+            elms_tls_conn_t *tc = elms_tls_attach(s->cfg.tls_ctx, cfd);
+            if (tc == NULL) {
+                elms_conn_close(&c->conn);
+                free(c);
+                continue;
+            }
+            elms_conn_set_tls(&c->conn, tc);
         }
 
         c->srv = s;
@@ -393,4 +414,11 @@ const char *elms_close_reason_str(elms_close_reason_t why)
     case ELMS_CLOSE_SERVER:   return "server";
     default:                  return "unknown";
     }
+}
+
+int elms_client_peer_cn(const elms_client_t *c, char *out, size_t cap)
+{
+    if (c == NULL || c->conn.tls == NULL)
+        return -1;
+    return elms_tls_peer_cn(c->conn.tls, out, cap);
 }
