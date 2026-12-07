@@ -715,6 +715,7 @@ static void on_sample(int fd, uint32_t ev, void *arg)
 
     (void)ev;
     (void)r;
+    elms_server_for_each_client(a->srv, sweep_unauth, a);
     if (elms_sys_sample(&a->snap) != 0) {
         if (!a->sample_failed) {
             a->sample_failed = 1;
