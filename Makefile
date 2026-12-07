@@ -75,10 +75,12 @@ $(BUILD)/test_conn: tests/unit/test_conn.c communication/elms_conn.c communicati
 $(BUILD)/fuzz_conn: tests/stress/fuzz_conn.c communication/elms_conn.c communication/elms_proto.c | $(BUILD)
 	$(CC) $(CFLAGS) $(SAN) -o $@ tests/stress/fuzz_conn.c communication/elms_conn.c communication/elms_proto.c
 
-test: $(BUILD)/test_proto $(BUILD)/fuzz_proto $(BUILD)/test_conn $(BUILD)/fuzz_conn
+test: $(BUILD)/test_proto $(BUILD)/fuzz_proto $(BUILD)/test_conn
+	$(BUILD)/fuzz_conn 20000
 	./$(BUILD)/test_proto
 	./$(BUILD)/fuzz_proto
-	./$(BUILD)/test_conn $(BUILD)/fuzz_conn
+	./$(BUILD)/test_conn
+	$(BUILD)/fuzz_conn 20000
 
 clean:
 	rm -rf $(BUILD)
