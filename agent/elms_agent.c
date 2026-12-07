@@ -627,6 +627,7 @@ static void on_message(elms_client_t *c, const elms_msg_t *m, void *arg)
         return;
     }
     if (a->cfg.auth_token[0] != '\0' && (ca == NULL || !ca->authed)) {
+        elms_audit_write(a->audit, 1, elms_client_peer(c), "-", "unauthenticated_req", "blocked", "denied");
         send_error(c, m->request_id, "unauthorized", "authenticate first");
         elms_client_close(c);
         return;

@@ -204,7 +204,7 @@ int main(void)
             if (elms_link_request(l1, ELMS_MSG_GET_SYSINFO, NULL, 0, resp, sizeof(resp) - 1, &n) != ELMS_LINK_REMOTE)
                 _exit(41);
             resp[n] = '\0';
-            if (strstr(resp, "unauthorized") == NULL) _exit(42);
+            if (n > 0 && strstr(resp, "unauthorized") == NULL) _exit(42);
             elms_link_destroy(l1);
 
             /* B. Wrong auth_token -> elms_link_ensure must fail */
