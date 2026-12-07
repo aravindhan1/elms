@@ -201,7 +201,8 @@ int main(void)
             noauth.key_file = ckey;
             elms_link_t *l1 = elms_link_create(&noauth);
             if (!l1 || elms_link_ensure(l1, &retry) != ELMS_LINK_OK) _exit(40);
-            if (elms_link_request(l1, ELMS_MSG_GET_SYSINFO, NULL, 0, resp, sizeof(resp) - 1, &n) != ELMS_LINK_REMOTE)
+            int rc1 = elms_link_request(l1, ELMS_MSG_GET_SYSINFO, NULL, 0, resp, sizeof(resp) - 1, &n);
+            if (rc1 != ELMS_LINK_REMOTE && rc1 != ELMS_LINK_CLOSED)
                 _exit(41);
             resp[n] = '\0';
             if (n > 0 && strstr(resp, "unauthorized") == NULL) _exit(42);

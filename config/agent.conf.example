@@ -9,10 +9,11 @@ max_clients = 8
 [thresholds]
 cpu_warn = 80
 mem_warn = 80
+disk_crit = 90
 alert_samples = 5
 
 [disks]
-root = 80, 90
+mounts = /
 
 [services]
 ssh.service = status
