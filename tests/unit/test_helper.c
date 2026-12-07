@@ -59,10 +59,10 @@ int main(void)
     char resp[256], big[400];
     memset(big, 'A', sizeof(big));
 
-    CHECK(query_helper(sockp, "{\"service\":\"ssh.service\",\"action\":\"restart\"}", 45, resp, sizeof(resp)) == 0);
+    CHECK(query_helper(sockp, "{\"service\":\"ssh.service\",\"action\":\"restart\"}", strlen("{\"service\":\"ssh.service\",\"action\":\"restart\"}"), resp, sizeof(resp)) == 0);
     CHECK(strstr(resp, "\"code\":\"denied\"") != NULL);
 
-    CHECK(query_helper(sockp, "{\"service\":\"--version\",\"action\":\"restart\"}", 43, resp, sizeof(resp)) == 0);
+    CHECK(query_helper(sockp, "{\"service\":\"--version\",\"action\":\"restart\"}", strlen("{\"service\":\"--version\",\"action\":\"restart\"}"), resp, sizeof(resp)) == 0);
     CHECK(strstr(resp, "\"code\":\"denied\"") != NULL);
 
     CHECK(query_helper(sockp, big, sizeof(big), resp, sizeof(resp)) == 0);
@@ -81,7 +81,7 @@ int main(void)
     for (int i = 0; i < 100 && access(sockp, F_OK) != 0; i++)
         usleep(10000);
 
-    CHECK(query_helper(sockp, "{\"service\":\"ssh.service\",\"action\":\"restart\"}", 45, resp, sizeof(resp)) == 0);
+    CHECK(query_helper(sockp, "{\"service\":\"ssh.service\",\"action\":\"restart\"}", strlen("{\"service\":\"ssh.service\",\"action\":\"restart\"}"), resp, sizeof(resp)) == 0);
     CHECK(strstr(resp, "\"code\":\"unauthorized\"") != NULL);
 
     kill(hp, SIGTERM);
