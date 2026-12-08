@@ -36,7 +36,7 @@ TOOL_BINS = $(addprefix $(BUILD)/,$(TOOLS))
 S7_TESTS  = test_roles test_hist test_fault test_recovery test_diag test_cliutil test_req
 TESTS     = test_proto fuzz_proto test_conn fuzz_conn test_loop test_server test_link \
             test_json fuzz_json test_config test_auth test_audit test_tls test_helper test_agent \
-            $(S7_TESTS) test_cfg7 test_hcall test_notify test_fleetconf
+            $(S7_TESTS) test_cfg7 test_hcall test_notify test_fleetconf fuzz_s7
 TEST_BINS = $(addprefix $(BUILD)/,$(TESTS))
 
 .PHONY: all agent cli helper tools test clean
@@ -127,6 +127,10 @@ $(BUILD)/test_notify: tests/unit/test_notify.c core/util/elms_notify.c communica
 $(BUILD)/test_fleetconf: tests/unit/test_fleetconf.c controller/fleetconf.c $(HDRS) | $(BUILD)
 	$(T) tests/unit/test_fleetconf.c controller/fleetconf.c
 
+$(BUILD)/fuzz_s7: tests/stress/fuzz_s7.c controller/fleetconf.c $(MGMT_SRC) $(JSON_SRC) $(HDRS) | $(BUILD)
+	$(T) tests/stress/fuzz_s7.c controller/fleetconf.c $(MGMT_SRC) $(JSON_SRC) -lm
+
+
 
 
 
@@ -157,6 +161,7 @@ test: all $(TEST_BINS)
 	$(BUILD)/test_hcall
 	$(BUILD)/test_notify
 	$(BUILD)/test_fleetconf
+	$(BUILD)/fuzz_s7 50000 1
 	! strings $(BUILD)/elms-agent $(BUILD)/elms-helper | grep -q 'test-echo'
 
 clean:

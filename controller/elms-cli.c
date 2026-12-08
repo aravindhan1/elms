@@ -1310,6 +1310,9 @@ int main(int argc, char *argv[])
         return cmd_shell(d);
     }
 
+    if (strcmp(arg1, "run") == 0 && argc - optind == 2 && strcmp(argv[optind + 1], "--list") == 0)
+        return cmd_run(2, argv + optind);
+
     if (argc - optind < 2) {
         usage(stderr);
         return RC_USAGE;
