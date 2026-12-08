@@ -1,18 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+source "$ROOT/tests/integration/rc.sh"
 
 PASS=0
 FAIL=0
 
-ok() {
-    PASS=$((PASS + 1))
-    printf "  [PASS] %s\n" "$1"
-}
-
-fail() {
-    FAIL=$((FAIL + 1))
-    printf "  [FAIL] %s\n" "$1" >&2
-}
+ok()   { PASS=$((PASS + 1)); printf "  [PASS] %s\n" "$1"; }
+fail() { FAIL=$((FAIL + 1)); printf "  [FAIL] %s\n" "$1" >&2; }
 
 expect_rc() {
     local want="$1"; shift
@@ -28,7 +23,16 @@ expect_rc() {
     fi
 }
 
-summary_exit() {
+expect_log() {
+    local pat="$1" desc="$2" logf="$3"
+    if grep -Eq "$pat" "$logf"; then
+        ok "$desc"
+    else
+        fail "$desc (pattern '$pat' not found in $logf)"
+    fi
+}
+
+summary() {
     printf "\nIntegration summary: %d passed, %d failed\n" "$PASS" "$FAIL"
     [ "$FAIL" -eq 0 ]
 }

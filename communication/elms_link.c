@@ -254,10 +254,12 @@ int elms_link_ensure(elms_link_t *l, int *retry_in_ms)
         elms_jw_kstr(&w, "client", "elms-cli");
         elms_jw_obj_end(&w);
         int qn = elms_jw_finish(&w);
-        if (qn <= 0 || elms_link_request(l, ELMS_MSG_AUTH, req, (uint32_t)qn,
-                                         resp, sizeof(resp), &rlen) != ELMS_LINK_OK) {
+        int arc = (qn <= 0) ? ELMS_LINK_ERR
+                : elms_link_request(l, ELMS_MSG_AUTH, req, (uint32_t)qn,
+                                    resp, sizeof(resp), &rlen);
+        if (arc != ELMS_LINK_OK) {
             drop(l);
-            return ELMS_LINK_ERR;
+            return (arc == ELMS_LINK_REMOTE) ? ELMS_LINK_REMOTE : ELMS_LINK_ERR;
         }
     }
     return ELMS_LINK_OK;

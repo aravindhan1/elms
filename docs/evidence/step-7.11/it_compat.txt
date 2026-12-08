@@ -1,0 +1,15 @@
+== A: Section-6 CLI -> Section-7 Agent ==
+  [PASS] old CLI: info (rc=0)
+  [PASS] old CLI: system-info (rc=0)
+  [PASS] old CLI: network (rc=0)
+  [PASS] old CLI: services (rc=0)
+  [PASS] old CLI: logs (rc=0)
+  [PASS] old CLI: ping (rc=0)
+== B: Section-7 CLI -> Section-6 Agent ==
+  [PASS] new CLI: info on old agent (rc=0)
+  [PASS] new CLI: history -> RC_UNSUPPORTED (rc=9)
+  [PASS] new CLI: faults -> RC_UNSUPPORTED (rc=9)
+  [PASS] new CLI: logs --since local filter (rc=0)
+  [PASS] old agent never received unsupported frame
+
+Integration summary: 11 passed, 0 failed

@@ -945,9 +945,9 @@ static void on_diag_done(int status, const uint8_t *resp, size_t n, void *arg)
         return;
     }
 
-    elms_jtok_t tk[32];
+    elms_jtok_t tk[64];
     const char *s = (const char *)resp;
-    int nt = elms_json_parse(s, n, tk, 32);
+    int nt = elms_json_parse(s, n, tk, 64);
     int vok = (nt >= 1) ? elms_json_get(s, tk, 0, "ok") : -1;
     int ok_b = 0;
     if (vok < 0 || elms_json_bool(s, tk, vok, &ok_b) != 0 || !ok_b) {
@@ -971,7 +971,7 @@ static void on_diag_done(int status, const uint8_t *resp, size_t n, void *arg)
     client_auth_t *cur = (ctx->c != NULL) ? elms_client_user(ctx->c) : NULL;
     if (cur != NULL && cur->gen == ctx->client_gen && n <= sizeof(g_resp)) {
         memcpy(g_resp, resp, n);
-        elms_client_send(ctx->c, ctx->req_id, ELMS_MSG_RUN_DIAG, ELMS_FLAG_RESPONSE, g_resp, (uint32_t)n);
+        elms_client_send(ctx->c, ELMS_MSG_RUN_DIAG, ELMS_FLAG_RESPONSE, ctx->req_id, g_resp, (uint32_t)n);
     }
     free(ctx);
 }
@@ -1465,9 +1465,9 @@ static void on_status_poll_done(int status, const uint8_t *resp, size_t n, void 
     }
     a->status_timeouts = 0;
 
-    elms_jtok_t tk[32];
+    elms_jtok_t tk[64];
     const char *s = (const char *)resp;
-    int nt = elms_json_parse(s, n, tk, 32);
+    int nt = elms_json_parse(s, n, tk, 64);
     int vs = (nt >= 1) ? elms_json_get(s, tk, 0, "states") : -1;
     if (vs < 0 || tk[vs].type != ELMS_JT_OBJ)
         return;

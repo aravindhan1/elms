@@ -1,0 +1,9 @@
+== Negative & Exit-Code Checks ==
+  [PASS] missing args -> RC_USAGE (rc=1)
+  [PASS] closed port -> RC_CONNECT (rc=2)
+  [PASS] 0644 token file -> RC_CONFIG (rc=11)
+  [PASS] wrong CA / rogue cert -> RC_TLS (rc=6)
+  [PASS] wrong token -> RC_AUTH (rc=7)
+  [PASS] agent logged auth failure
+
+Integration summary: 6 passed, 0 failed

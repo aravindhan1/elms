@@ -1,0 +1,15 @@
+== Loopback mTLS + RBAC + SIGHUP + Fleet ==
+  [PASS] viewer info (rc=0)
+  [PASS] viewer faults (rc=0)
+  [PASS] viewer logs --since (rc=0)
+  [PASS] viewer history (rc=0)
+  [PASS] viewer denied SERVICE_ACTION (rc=8)
+  [PASS] viewer denied RUN_DIAG (rc=8)
+  [PASS] operator allowed tier-1 uptime (rc=0)
+  [PASS] operator denied journal-agent (rc=8)
+  [PASS] revoked viewer rejected after SIGHUP (rc=7)
+  [PASS] surviving admin works after SIGHUP (rc=0)
+  [PASS] fleet partial exit code (rc=10)
+  [PASS] zero secrets in logs
+
+Integration summary: 12 passed, 0 failed
