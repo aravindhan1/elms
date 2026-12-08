@@ -4,7 +4,11 @@ After=network-online.target elms-helper.service
 Wants=network-online.target elms-helper.service
 
 [Service]
-Type=simple
+Type=notify
+NotifyAccess=main
+WatchdogSec=30
+StateDirectory=elms
+StateDirectoryMode=0750
 ExecStartPre=/usr/local/bin/elms-agent --check --config /etc/elms/agent.conf
 ExecStart=/usr/local/bin/elms-agent --config /etc/elms/agent.conf
 User=elms
@@ -14,7 +18,7 @@ RestartSec=2
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 ProtectSystem=strict
-ReadWritePaths=/var/log/elms /run/elms
+ReadWritePaths=/var/log/elms /run/elms /var/lib/elms
 ProtectHome=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes

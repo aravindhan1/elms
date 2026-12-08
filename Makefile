@@ -19,7 +19,7 @@ COMM_SRC  = communication/elms_proto.c communication/elms_conn.c communication/e
 JSON_SRC  = core/json/elms_json.c
 AUTH_SRC  = core/auth/elms_auth.c
 DIAG_SRC  = core/diag/elms_diag.c
-MGMT_SRC  = core/util/elms_duration.c core/history/elms_hist.c core/roles/elms_roles.c \
+MGMT_SRC  = core/util/elms_duration.c core/util/elms_notify.c core/history/elms_hist.c core/roles/elms_roles.c \
             core/fault/elms_fault.c core/recovery/elms_recovery.c core/diag/elms_diag.c \
             core/mgmt/elms_req.c
 AGENT_SRC = agent/elms_agent.c agent/elms_config.c agent/elms_audit.c $(AUTH_SRC)
@@ -36,7 +36,7 @@ TOOL_BINS = $(addprefix $(BUILD)/,$(TOOLS))
 S7_TESTS  = test_roles test_hist test_fault test_recovery test_diag test_cliutil test_req
 TESTS     = test_proto fuzz_proto test_conn fuzz_conn test_loop test_server test_link \
             test_json fuzz_json test_config test_auth test_audit test_tls test_helper test_agent \
-            $(S7_TESTS) test_cfg7 test_hcall
+            $(S7_TESTS) test_cfg7 test_hcall test_notify
 TEST_BINS = $(addprefix $(BUILD)/,$(TESTS))
 
 .PHONY: all agent cli helper tools test clean
@@ -60,7 +60,7 @@ $(BUILD)/libelms_process.a: $(BUILD)/elms_process.o $(BUILD)/elms_service.o
 	rm -f $@; $(AR) rcs $@ $^
 $(BUILD)/libelms_json.a: $(BUILD)/elms_json.o
 	rm -f $@; $(AR) rcs $@ $^
-$(BUILD)/libelms_mgmt.a: $(BUILD)/elms_duration.o $(BUILD)/elms_hist.o $(BUILD)/elms_roles.o \
+$(BUILD)/libelms_mgmt.a: $(BUILD)/elms_duration.o $(BUILD)/elms_notify.o $(BUILD)/elms_hist.o $(BUILD)/elms_roles.o \
                          $(BUILD)/elms_fault.o $(BUILD)/elms_recovery.o $(BUILD)/elms_diag.o \
                          $(BUILD)/elms_req.o
 	rm -f $@; $(AR) rcs $@ $^
@@ -121,6 +121,10 @@ $(BUILD)/elms-helper-test: helper/elms_helper.c agent/elms_config.c agent/elms_a
 $(BUILD)/test_hcall: tests/unit/test_hcall.c agent/elms_hcall.c communication/elms_loop.c $(BUILD)/elms-helper-test $(HDRS) | $(BUILD)
 	$(T) tests/unit/test_hcall.c agent/elms_hcall.c communication/elms_loop.c
 
+$(BUILD)/test_notify: tests/unit/test_notify.c core/util/elms_notify.c communication/elms_tls.c $(HDRS) | $(BUILD)
+	$(T) tests/unit/test_notify.c core/util/elms_notify.c communication/elms_tls.c -lssl -lcrypto
+
+
 
 test: all $(TEST_BINS)
 	$(BUILD)/test_proto
@@ -147,6 +151,7 @@ test: all $(TEST_BINS)
 	$(BUILD)/test_req
 	$(BUILD)/test_cfg7
 	$(BUILD)/test_hcall
+	$(BUILD)/test_notify
 	! strings $(BUILD)/elms-agent $(BUILD)/elms-helper | grep -q 'test-echo'
 
 clean:

@@ -2,7 +2,9 @@
 
 #include <openssl/err.h>
 #include <openssl/ssl.h>
+#include <openssl/pem.h>
 #include <openssl/x509.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -187,4 +189,35 @@ int elms_tls_peer_cn(const elms_tls_conn_t *tc, char *out, size_t cap)
     int len = X509_NAME_get_text_by_NID(subj, NID_commonName, out, (int)cap);
     X509_free(cert);
     return (len > 0) ? 0 : -1;
+}
+
+int elms_days_left(time_t not_after, time_t now)
+{
+    if (not_after <= now)
+        return 0;
+    return (int)((not_after - now) / 86400);
+}
+
+int elms_tls_cert_days_left(const char *cert_path, time_t now)
+{
+    if (cert_path == NULL || cert_path[0] == '\0')
+        return -1;
+    FILE *fp = fopen(cert_path, "r");
+    if (fp == NULL)
+        return -1;
+    X509 *cert = PEM_read_X509(fp, NULL, NULL, NULL);
+    fclose(fp);
+    if (cert == NULL)
+        return -1;
+
+    const ASN1_TIME *na = X509_get0_notAfter(cert);
+    struct tm tm_na;
+    memset(&tm_na, 0, sizeof(tm_na));
+    int rc = -1;
+    if (na != NULL && ASN1_TIME_to_tm(na, &tm_na) == 1) {
+        time_t exp_t = timegm(&tm_na);
+        rc = elms_days_left(exp_t, now);
+    }
+    X509_free(cert);
+    return rc;
 }

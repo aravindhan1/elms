@@ -16,6 +16,7 @@
 
 static elms_loop_t g_loop;
 static elms_agent_t *g_agent;
+static const char *g_cfg_path;
 
 static void on_signal(int fd, uint32_t ev, void *arg)
 {
@@ -26,7 +27,8 @@ static void on_signal(int fd, uint32_t ev, void *arg)
     while (read(fd, &si, sizeof(si)) == (ssize_t)sizeof(si)) {
         if (si.ssi_signo == SIGHUP) {
             elms_agent_reopen_audit(g_agent);
-            fprintf(stderr, "[info] agent: reopened audit log on SIGHUP\n");
+            if (g_cfg_path != NULL)
+                (void)elms_agent_reload(g_agent, g_cfg_path);
             continue;
         }
         fprintf(stderr, "[info] agent: signal %u, shutting down\n", si.ssi_signo);
@@ -61,6 +63,7 @@ int main(int argc, char *argv[])
         }
     }
 
+    g_cfg_path = path;
     elms_config_defaults(&cfg);
     if (path != NULL) {
         if (!allow_insecure && elms_config_check_perms(path, err, sizeof(err)) != 0) {

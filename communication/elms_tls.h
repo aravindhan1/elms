@@ -30,4 +30,8 @@ ssize_t          elms_tls_read(elms_tls_conn_t *tc, void *buf, size_t len, int *
 ssize_t          elms_tls_write(elms_tls_conn_t *tc, const void *buf, size_t len, int *want_io);
 int              elms_tls_peer_cn(const elms_tls_conn_t *tc, char *out, size_t cap);
 
+#include <time.h>
+int              elms_days_left(time_t not_after, time_t now);
+int              elms_tls_cert_days_left(const char *cert_path, time_t now);
+
 #endif

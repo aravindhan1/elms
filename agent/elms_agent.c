@@ -21,6 +21,7 @@
 #include "elms_fault.h"
 #include "elms_hcall.h"
 #include "elms_hist.h"
+#include "elms_notify.h"
 #include "elms_recovery.h"
 #include "elms_req.h"
 #include "elms_roles.h"
@@ -96,6 +97,10 @@ struct elms_agent {
     int                 diag_busy;
     int                 helper_down;
     uint32_t            next_client_gen;
+    int                 wd_tfd;
+    elms_watch_t       *wd_tw;
+    int                 wd_status_cd;
+    int                 cert_days;
 };
 
 static char g_resp[RESP_MAX];                   /* one reply at a time: single thread */
@@ -514,7 +519,7 @@ static void h_hello(elms_agent_t *a, elms_client_t *c, uint32_t id)
         client_auth_t *hca = elms_client_user(c);
 
         elms_jw_kstr(&w, "role", elms_role_name(hca ? hca->role : ELMS_ROLE_NONE));
-        elms_jw_kint(&w, "cert_days_left", -1);
+        elms_jw_kint(&w, "cert_days_left", a->cert_days);
         elms_jw_kint(&w, "faults_active", elms_faults_active(a->faults, NULL));
         elms_jw_key(&w, "caps");
         elms_jw_arr_begin(&w);
@@ -523,6 +528,7 @@ static void h_hello(elms_agent_t *a, elms_client_t *c, uint32_t id)
         elms_jw_str(&w, "faults");
         elms_jw_str(&w, "diag");
         elms_jw_str(&w, "logs_since");
+        elms_jw_str(&w, "reload");
         elms_jw_arr_end(&w);
     }
     elms_jw_obj_end(&w);
@@ -1555,6 +1561,208 @@ static void on_supervise(int fd, uint32_t ev, void *arg)
     }
 }
 
+/* ---------------- Section 7.7/7.8: cert expiry, reload, watchdog ---------------- */
+
+static void check_cert_expiry(elms_agent_t *a)
+{
+    if (!a->cfg.tls_enabled || a->cfg.tls_cert_file[0] == '\0') {
+        a->cert_days = -1;
+        return;
+    }
+    int days = elms_tls_cert_days_left(a->cfg.tls_cert_file, time(NULL));
+    a->cert_days = days;
+    if (days < 0)
+        return;
+    if (days < 7) {
+        char det[96];
+        snprintf(det, sizeof(det), "agent certificate expires in %d day(s)", days);
+        f_raise(a, "cert:agent", "critical", det);
+    } else if (days < 30) {
+        char det[96];
+        snprintf(det, sizeof(det), "agent certificate expires in %d day(s)", days);
+        f_raise(a, "cert:agent", "warning", det);
+    } else {
+        f_resolve(a, "cert:agent", "agent certificate valid");
+    }
+}
+
+typedef struct {
+    elms_agent_t *a;
+    int           map[ELMS_TOKENS_MAX];
+    int           revoked;
+} reconcile_ctx_t;
+
+static void on_reconcile_client(elms_client_t *c, void *arg)
+{
+    reconcile_ctx_t *rc = arg;
+    client_auth_t *ca = elms_client_user(c);
+    if (ca == NULL)
+        return;
+
+    if (rc->a->tokens.n == 0) {
+        ca->authed = 1;
+        ca->role = ELMS_ROLE_ADMIN;
+        ca->tok_idx = -1;
+        return;
+    }
+    if (!ca->authed)
+        return;
+    if (ca->tok_idx < 0 || ca->tok_idx >= ELMS_TOKENS_MAX || rc->map[ca->tok_idx] < 0) {
+        rc->revoked++;
+        elms_client_close(c);
+        return;
+    }
+    int ni = rc->map[ca->tok_idx];
+    ca->tok_idx = ni;
+    ca->role = rc->a->tokens.e[ni].role;
+    snprintf(ca->token_name, sizeof(ca->token_name), "%s", rc->a->tokens.e[ni].name);
+}
+
+int elms_agent_reload(elms_agent_t *a, const char *cfg_path)
+{
+    if (a == NULL || cfg_path == NULL || cfg_path[0] == '\0')
+        return -1;
+
+    elms_config_t nc;
+    char err[200];
+    if (elms_config_load(cfg_path, &nc, err, sizeof(err)) != 0) {
+        logf_(a, "error", "agent", 1, "config reload failed: %s", err);
+        if (a->audit != NULL)
+            (void)elms_audit_write(a->audit, 1, "local", "sighup", "config_reload_failed", err, "failed");
+        f_raise(a, "config:reload", "warning", err);
+        return -1;
+    }
+
+    elms_tokens_t ntok;
+    memset(&ntok, 0, sizeof(ntok));
+    if (nc.token_file[0] != '\0') {
+        char terr[160];
+        if (elms_tokens_load(nc.token_file, &ntok, terr, sizeof(terr)) != 0) {
+            logf_(a, "error", "agent", 1, "config reload failed: %s", terr);
+            if (a->audit != NULL)
+                (void)elms_audit_write(a->audit, 1, "local", "sighup", "config_reload_failed", terr, "failed");
+            f_raise(a, "config:reload", "warning", terr);
+            return -1;
+        }
+    } else if (nc.auth_token[0] != '\0') {
+        char lc[65];
+        memset(lc, 0, sizeof(lc));
+        for (int k = 0; k < 64 && nc.auth_token[k] != '\0'; k++)
+            lc[k] = (char)tolower((unsigned char)nc.auth_token[k]);
+        if (elms_tokens_legacy(lc, &ntok) != 0) {
+            explicit_bzero(lc, sizeof(lc));
+            f_raise(a, "config:reload", "warning", "invalid legacy auth_token");
+            return -1;
+        }
+        explicit_bzero(lc, sizeof(lc));
+    }
+
+    if (strcmp(a->cfg.bind_ip, nc.bind_ip) != 0)
+        logf_(a, "warning", "agent", 0, "restart required for bind");
+    if (a->cfg.port != nc.port)
+        logf_(a, "warning", "agent", 0, "restart required for listen_port");
+    if (strcmp(a->cfg.device_id, nc.device_id) != 0)
+        logf_(a, "warning", "agent", 0, "restart required for device_id");
+    if (a->cfg.sample_ms != nc.sample_ms)
+        logf_(a, "warning", "agent", 0, "restart required for sample_interval_ms");
+    if (a->cfg.hist_samples != nc.hist_samples)
+        logf_(a, "warning", "agent", 0, "restart required for history samples");
+    if (strcmp(a->cfg.faults_state_file, nc.faults_state_file) != 0)
+        logf_(a, "warning", "agent", 0, "restart required for faults state_file");
+
+    char changed[256] = "";
+    size_t co = 0;
+#define ADD_CHG(k) do { \
+    size_t kl = strlen(k); \
+    if (co + kl + 2 < sizeof(changed)) { \
+        if (co > 0) changed[co++] = ','; \
+        memcpy(changed + co, k, kl); co += kl; changed[co] = '\0'; \
+    } \
+} while (0)
+
+    if (a->cfg.cpu_warn != nc.cpu_warn) ADD_CHG("cpu_warn");
+    if (a->cfg.mem_warn != nc.mem_warn) ADD_CHG("mem_warn");
+    if (a->cfg.disk_crit != nc.disk_crit) ADD_CHG("disk_crit");
+    if (a->cfg.allow_service_actions != nc.allow_service_actions) ADD_CHG("allow_service_actions");
+    if (a->cfg.svc_poll_s != nc.svc_poll_s) ADD_CHG("svc_poll_s");
+    if (a->cfg.faults_max_kb != nc.faults_max_kb) ADD_CHG("faults_max_kb");
+    if (strcmp(a->cfg.token_file, nc.token_file) != 0) ADD_CHG("token_file");
+    if (strcmp(a->cfg.diag_enabled, nc.diag_enabled) != 0) ADD_CHG("diag_enabled");
+    if (a->cfg.n_services != nc.n_services) ADD_CHG("services");
+    if (a->cfg.n_rec_units != nc.n_rec_units) ADD_CHG("recovery");
+#undef ADD_CHG
+
+    reconcile_ctx_t rctx;
+    rctx.a = a;
+    rctx.revoked = 0;
+    elms_tokens_reconcile(&a->tokens, &ntok, rctx.map);
+
+    explicit_bzero(&a->tokens, sizeof(a->tokens));
+    a->tokens = ntok;
+    a->cfg = nc;
+
+    if (a->srv != NULL)
+        elms_server_for_each_client(a->srv, on_reconcile_client, &rctx);
+
+    for (int i = 0; i < a->cfg.n_services; i++) {
+        unsigned b = a->cfg.svc_allowed[i], bits = 0;
+        if (b & ELMS_CFG_SVC_START)   bits |= ELMS_SVC_ALLOW_START;
+        if (b & ELMS_CFG_SVC_STOP)    bits |= ELMS_SVC_ALLOW_STOP;
+        if (b & ELMS_CFG_SVC_RESTART) bits |= ELMS_SVC_ALLOW_RESTART;
+        a->rules[i].name = a->cfg.svc_name[i];
+        a->rules[i].allowed = bits;
+    }
+    (void)elms_svc_init(a->rules, (size_t)a->cfg.n_services);
+
+    elms_rec_destroy(a->rec);
+    a->rec = NULL;
+    if (a->cfg.n_rec_units > 0) {
+        elms_rec_cfg_t rcfg = {
+            .max_restarts = a->cfg.rec_max_restarts,
+            .window_s = (uint32_t)a->cfg.rec_window_s,
+            .backoff_ms = (uint32_t)a->cfg.rec_backoff_ms,
+            .backoff_max_ms = (uint32_t)a->cfg.rec_backoff_max_ms,
+            .stable_s = (uint32_t)a->cfg.rec_stable_s
+        };
+        const char *uptr[ELMS_CFG_MAX_REC];
+        for (int i = 0; i < a->cfg.n_rec_units; i++)
+            uptr[i] = a->cfg.rec_unit[i];
+        a->rec = elms_rec_create(&rcfg, uptr, a->cfg.n_rec_units);
+    }
+
+    a->th_cpu.warn = a->cfg.cpu_warn;
+    a->th_mem.warn = a->cfg.mem_warn;
+    for (int i = 0; i < a->cfg.n_mounts; i++)
+        a->th_disk[i].warn = a->cfg.disk_crit;
+
+    check_cert_expiry(a);
+    f_resolve(a, "config:reload", "configuration reloaded");
+
+    const char *det = changed[0] ? changed : "no_changes";
+    logf_(a, "info", "agent", 1, "config reloaded (%s), revoked %d session(s)", det, rctx.revoked);
+    if (a->audit != NULL)
+        (void)elms_audit_write(a->audit, 1, "local", "sighup", "config_reload", det, "ok");
+    return 0;
+}
+
+static void on_watchdog(int fd, uint32_t ev, void *arg)
+{
+    elms_agent_t *a = arg;
+    uint64_t exp;
+    (void)ev;
+    (void)read(fd, &exp, sizeof(exp));
+
+    (void)elms_notify("WATCHDOG=1");
+    if (--a->wd_status_cd <= 0) {
+        char st[160];
+        int act = elms_faults_active(a->faults, NULL);
+        snprintf(st, sizeof(st), "STATUS=clients=%d faults=%d",
+                 a->srv ? elms_server_client_count(a->srv) : 0, act);
+        (void)elms_notify(st);
+        a->wd_status_cd = 6;
+    }
+}
+
 /* ---------------- lifecycle ---------------- */
 
 elms_agent_t *elms_agent_create(elms_loop_t *loop, const elms_config_t *cfg)
@@ -1568,7 +1776,8 @@ elms_agent_t *elms_agent_create(elms_loop_t *loop, const elms_config_t *cfg)
     a->cfg = *cfg;
     a->loop = loop;
     a->next_id = 1;
-    a->tfd = a->nlfd = a->sup_tfd = -1;
+    a->tfd = a->nlfd = a->sup_tfd = a->wd_tfd = -1;
+    a->cert_days = -1;
     a->start_ms = elms_now_ms();
 
     if (elms_sys_init() != 0)
@@ -1705,6 +1914,27 @@ elms_agent_t *elms_agent_create(elms_loop_t *loop, const elms_config_t *cfg)
     if (a->sup_tw == NULL)
         goto fail;
 
+    check_cert_expiry(a);
+
+    int wd_ms = elms_watchdog_interval_ms();
+    if (wd_ms > 0) {
+        a->wd_tfd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+        if (a->wd_tfd < 0)
+            goto fail;
+        struct itimerspec wits;
+        memset(&wits, 0, sizeof(wits));
+        wits.it_interval.tv_sec  = wd_ms / 1000;
+        wits.it_interval.tv_nsec = (long)(wd_ms % 1000) * 1000000L;
+        wits.it_value = wits.it_interval;
+        if (timerfd_settime(a->wd_tfd, 0, &wits, NULL) != 0)
+            goto fail;
+        a->wd_status_cd = 1;
+        a->wd_tw = elms_loop_add(loop, a->wd_tfd, EPOLLIN, on_watchdog, a);
+        if (a->wd_tw == NULL)
+            goto fail;
+    }
+
+    (void)elms_notify("READY=1");
     logf_(a, "info", "agent", 1, "agent %s started as %s on port %d",
           ELMS_AGENT_VERSION, a->cfg.device_id, elms_server_port(a->srv));
     return a;
@@ -1722,6 +1952,11 @@ void elms_agent_destroy(elms_agent_t *a)
     a->srv = NULL;
     elms_tls_ctx_destroy(a->tls_ctx);
     elms_audit_close(a->audit);
+    (void)elms_notify("STOPPING=1");
+    if (a->wd_tw != NULL)
+        elms_loop_del(a->loop, a->wd_tw);
+    if (a->wd_tfd >= 0)
+        close(a->wd_tfd);
     if (a->sup_tw != NULL)
         elms_loop_del(a->loop, a->sup_tw);
     if (a->sup_tfd >= 0)
