@@ -610,3 +610,23 @@ MIT License. See `LICENSE`.
 - Linux Kernel documentation (procfs, sysfs, Netlink)
 - Buildroot manual
 - `man 7 netlink`, `man 7 rtnetlink`, `man 7 epoll`, `man 7 socket`
+
+## Quick Start
+
+<!-- stranger:begin -->
+```bash
+apt-get update -qq && apt-get install -y -qq build-essential libssl-dev openssl
+make -j4
+make test
+```
+<!-- stranger:end -->
+
+## Verification Evidence
+
+| Gate | Claim | Evidence |
+| :--- | :--- | :--- |
+| G1 | 27/27 unit & fuzz suites pass under ASan + UBSan | `docs/evidence/step-7.10/laptop-test.txt` |
+| G3 | 10-seed fuzzing across protocol, JSON, and Section-7 parsers | `docs/evidence/step-7.10/laptop-fuzz.txt` |
+| G4 | Loopback mTLS 1.3, RBAC, SIGHUP revocation, and negative exit codes | `docs/evidence/step-7.11/it_loopback.txt`, `docs/evidence/step-7.11/it_negative.txt` |
+| G6 | Bidirectional Section-6 CLI compatibility | `docs/evidence/step-7.11/it_compat.txt` |
+| G11 | CLI exit codes specification | `docs/cli-exit-codes.md` |
