@@ -1,0 +1,61 @@
+### fleet info 2026-12-08T12:46:12+05:30
+== node1 ==
+Device ID:     RPI-001
+Agent:         0.1.0
+Role:          admin
+Cert expiry:   824 days left
+Active faults: 0
+Agent up:      1h 20m
+Status:        ONLINE
+== node2 ==
+Device ID:     RPI-002
+Agent:         0.1.0
+Role:          admin
+Cert expiry:   364 days left
+Active faults: 0
+Agent up:      0h 8m
+Status:        ONLINE
+== node3 ==
+Device ID:     RPI-003
+Agent:         0.1.0
+Role:          admin
+Cert expiry:   364 days left
+Active faults: 0
+Agent up:      0h 8m
+Status:        ONLINE
+== node4 ==
+Device ID:     RPI-004
+Agent:         0.1.0
+Role:          admin
+Cert expiry:   364 days left
+Active faults: 0
+Agent up:      0h 8m
+Status:        ONLINE
+== node5 ==
+Device ID:     RPI-005
+Agent:         0.1.0
+Role:          admin
+Cert expiry:   364 days left
+Active faults: 0
+Agent up:      0h 8m
+Status:        ONLINE
+
+### TEST 1: stop cron on node2 -> agent should auto-restart it
+ID   SEV       STATE            KEY                    AGE    COUNT  DETAIL
+1    critical  resolved         svc:cron.service       9m     38     active
+2    warning   resolved         cpu:                   7m     1      back to normal
+3    warning   resolved         cpu:                   6m     1      back to normal
+4    error     resolved         svc:cron.service       8s     2      active
+active
+
+### TEST 2: dummy0 link DOWN on node3 -> net fault
+ID   SEV       STATE            KEY                    AGE    COUNT  DETAIL
+6    warning   notified         net:dummy0             12s    1      down
+--- link back UP ---
+ID   SEV       STATE            KEY                    AGE    COUNT  DETAIL
+1    critical  resolved         svc:cron.service       9m     66     active
+2    warning   resolved         cpu:                   5m     1      back to normal
+3    warning   resolved         cpu:                   4m     1      back to normal
+4    warning   resolved         cpu:                   3m     1      back to normal
+5    error     resolved         svc:cron.service       1m     2      active
+6    warning   resolved         net:dummy0             26s    1      link up
