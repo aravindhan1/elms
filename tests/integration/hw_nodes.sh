@@ -10,12 +10,8 @@ hw_diag()   { for d in df uptime free ip-addr ip-route systemd-failed dmesg-tail
 hw_reload() { rsh 'sudo systemctl reload elms-agent'; sleep 1; $CLI info >/dev/null; }
 hw_wdog()   { local b; b=$(rsh 'systemctl show -p NRestarts --value elms-agent'); rsh 'sudo kill -STOP $(systemctl show -p MainPID --value elms-agent)'; sleep 38
               local a; a=$(rsh 'systemctl show -p NRestarts --value elms-agent'); [ "${a:-0}" -gt "${b:-0}" ]; }
-
-scenario "HW-00" "info, sysinfo, history" hw_info
-scenario "HW-04" "dummy0 link down/up"    hw_net
-scenario "HW-06" "cron auto-recovery"     hw_svc
-scenario "HW-13" "admin diagnostics"      hw_diag
-scenario "HW-14" "systemd watchdog"       hw_wdog
-scenario "HW-19" "SIGHUP reload"          hw_reload
+for s in "HW-00:info:hw_info" "HW-04:net:hw_net" "HW-06:svc:hw_svc" "HW-13:diag:hw_diag" "HW-14:wdog:hw_wdog" "HW-19:reload:hw_reload"; do
+    IFS=: read -r id desc fn <<< "$s"; scenario "$id" "$desc" "$fn"
+done
 rsh 'systemd-analyze security elms-agent.service elms-helper.service | grep Overall' | tee -a "$OUT"
 exit $FAILED
