@@ -187,3 +187,14 @@ release-check:
 	  [ -f $$f ] && strings $$f | grep -q 'test-echo' && { echo "test entries in $$f"; exit 1; }; done; true
 
 check-all: test valgrind fuzz it release-check
+
+CLANG    ?= clang
+LF_FLAGS := -g -O1 -std=gnu11 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined $(INC)
+S7_NAMES := tokens duration req_hist req_faults req_diag faults_load fleetconf
+LF_S7_C  := tests/fuzz/lf_s7.c tests/fuzz/s7_targets.c controller/fleetconf.c $(MGMT_SRC) $(JSON_SRC)
+fuzz-libfuzzer:
+	@mkdir -p build/lf; i=0; for n in $(S7_NAMES); do \
+	  $(CLANG) $(LF_FLAGS) -DTARGET=$$i $(LF_S7_C) -lm -o build/lf/lf_$$n || exit 1; \
+	  i=$$((i+1)); done
+	$(CLANG) $(LF_FLAGS) tests/fuzz/lf_proto.c communication/elms_proto.c -o build/lf/lf_proto
+	$(CLANG) $(LF_FLAGS) tests/fuzz/lf_json.c core/json/elms_json.c -o build/lf/lf_json

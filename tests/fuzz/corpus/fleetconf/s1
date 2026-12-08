@@ -1,0 +1,4 @@
+[defaults]
+port=5555
+[node1]
+host=127.0.0.1
