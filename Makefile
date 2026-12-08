@@ -6,7 +6,7 @@ OPT   ?=
 SAN   ?= -fsanitize=address,undefined -fno-omit-frame-pointer
 INCS   = -Icore/system -Icore/network -Icore/process -Icore/service -Icore/json -Icore/auth \
          -Icore/util -Icore/history -Icore/roles -Icore/fault -Icore/recovery -Icore/diag -Icore/mgmt \
-         -Icommunication -Iagent
+         -Icommunication -Iagent -Icontroller
 CFLAGS = -g $(OPT) -Wall -Wextra -Werror -std=gnu11 $(INCS)
 
 vpath %.c core/system core/network core/process core/service core/json core/auth \
@@ -36,7 +36,7 @@ TOOL_BINS = $(addprefix $(BUILD)/,$(TOOLS))
 S7_TESTS  = test_roles test_hist test_fault test_recovery test_diag test_cliutil test_req
 TESTS     = test_proto fuzz_proto test_conn fuzz_conn test_loop test_server test_link \
             test_json fuzz_json test_config test_auth test_audit test_tls test_helper test_agent \
-            $(S7_TESTS) test_cfg7 test_hcall test_notify
+            $(S7_TESTS) test_cfg7 test_hcall test_notify test_fleetconf
 TEST_BINS = $(addprefix $(BUILD)/,$(TESTS))
 
 .PHONY: all agent cli helper tools test clean
@@ -70,8 +70,8 @@ $(BUILD)/libelms_comm.a: $(BUILD)/elms_proto.o $(BUILD)/elms_conn.o $(BUILD)/elm
 
 $(BUILD)/elms-agent: $(BUILD)/agent_main.o $(BUILD)/elms_agent.o $(BUILD)/elms_hcall.o $(BUILD)/elms_config.o $(BUILD)/elms_audit.o $(BUILD)/elms_auth.o $(LIBS_A)
 	$(CC) $(CFLAGS) -o $@ $(filter %.o,$^) $(LDLIBS)
-$(BUILD)/elms-cli: $(BUILD)/elms-cli.o $(LIBS_A)
-	$(CC) $(CFLAGS) -o $@ $< $(LDLIBS)
+$(BUILD)/elms-cli: $(BUILD)/elms-cli.o $(BUILD)/fleetconf.o $(LIBS_A)
+	$(CC) $(CFLAGS) -o $@ $(filter %.o,$^) $(LDLIBS)
 $(BUILD)/elms-helper: $(BUILD)/elms_helper.o $(BUILD)/elms_config.o $(BUILD)/elms_audit.o $(LIBS_A)
 	$(CC) $(CFLAGS) -o $@ $(filter %.o,$^) $(LDLIBS)
 $(TOOL_BINS): $(BUILD)/%: $(BUILD)/%.o $(LIBS_A)
@@ -124,6 +124,10 @@ $(BUILD)/test_hcall: tests/unit/test_hcall.c agent/elms_hcall.c communication/el
 $(BUILD)/test_notify: tests/unit/test_notify.c core/util/elms_notify.c communication/elms_tls.c $(HDRS) | $(BUILD)
 	$(T) tests/unit/test_notify.c core/util/elms_notify.c communication/elms_tls.c -lssl -lcrypto
 
+$(BUILD)/test_fleetconf: tests/unit/test_fleetconf.c controller/fleetconf.c $(HDRS) | $(BUILD)
+	$(T) tests/unit/test_fleetconf.c controller/fleetconf.c
+
+
 
 
 test: all $(TEST_BINS)
@@ -152,6 +156,7 @@ test: all $(TEST_BINS)
 	$(BUILD)/test_cfg7
 	$(BUILD)/test_hcall
 	$(BUILD)/test_notify
+	$(BUILD)/test_fleetconf
 	! strings $(BUILD)/elms-agent $(BUILD)/elms-helper | grep -q 'test-echo'
 
 clean:
