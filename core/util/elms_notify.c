@@ -6,6 +6,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <stddef.h>
 #include <unistd.h>
 
 int elms_notify(const char *state)
