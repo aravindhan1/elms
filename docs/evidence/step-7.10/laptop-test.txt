@@ -1,0 +1,119 @@
+gcc -g  -Wall -Wextra -Werror -std=gnu11 -Icore/system -Icore/network -Icore/process -Icore/service -Icore/json -Icore/auth -Icore/util -Icore/history -Icore/roles -Icore/fault -Icore/recovery -Icore/diag -Icore/mgmt -Icommunication -Iagent -Icontroller -fsanitize=address,undefined -fno-omit-frame-pointer -o build/fuzz_s7 tests/stress/fuzz_s7.c controller/fleetconf.c core/util/elms_duration.c core/util/elms_notify.c core/history/elms_hist.c core/roles/elms_roles.c core/fault/elms_fault.c core/recovery/elms_recovery.c core/diag/elms_diag.c core/mgmt/elms_req.c core/json/elms_json.c -lm
+scripts/run-tests.sh build
+SUITE            RESULT   DETAIL
+test_proto       ok       218 checks, 0 failed
+fuzz_proto       ok       50000 inputs: no crash, no invariant broken
+test_conn        ok       114 checks, 0 failed
+fuzz_conn        ok       5000 rounds: no crash
+test_loop        ok       ok
+test_server      ok       109 checks, 0 failed
+test_link        ok       67 checks, 0 failed
+test_json        ok       183 checks, 0 failed
+fuzz_json        ok       50000 inputs: no crash, no invariant broken
+test_config      ok       37 checks, 0 failed
+test_auth        ok       17 checks, 0 failed
+test_audit       ok       11 checks, 0 failed
+test_tls         ok       13 checks, 0 failed
+test_helper      ok       9 checks, 0 failed
+test_agent       ok       37 checks, 0 failed
+test_roles       ok       test_roles: 110 checks, 0 failed
+test_hist        ok       test_hist: 124 checks, 0 failed
+test_fault       ok       test_fault: 71 checks, 0 failed
+test_recovery    ok       test_recovery: 13 checks, 0 failed
+test_diag        ok       test_diag: 200 checks, 0 failed
+test_cliutil     ok       test_cliutil: 39 checks, 0 failed
+test_req         ok       test_req: 33 checks, 0 failed
+test_cfg7        ok       test_cfg7: 35 checks, 0 failed
+test_hcall       ok       test_hcall: 23 checks, 0 failed
+test_notify      ok       test_notify: 19 checks, 0 failed
+test_fleetconf   ok       test_fleetconf: 20 checks, 0 failed
+fuzz_s7          ok       50000 inputs across 7 targets: no crash, no invariant broken
+27/27 suites passed
+build/fuzz_proto 200000 1
+
+mode 0: pure noise
+  bad type                  2
+  bad version             234
+  bad magic             65359
+  incomplete frame       1072
+
+mode 1: damaged valid frame
+  bad checksum          41299
+  payload too large      4192
+  bad flags              1548
+  bad type               1551
+  bad version            1602
+  bad magic              1708
+  ok                       66
+  incomplete frame      14701
+
+mode 2: good start + random rest
+  payload too large     53331
+  incomplete frame      13335
+
+200000 inputs: no crash, no invariant broken
+build/test_conn
+114 checks, 0 failed
+build/fuzz_conn 20000 1
+seed 1
+20000 rounds: no crash
+build/test_loop
+events fetched: 2, callbacks run: 1
+ok
+build/test_server
+idle client closed after 302 ms (expected 300..320 ms)
+slow consumer dropped after 4800 requests
+109 checks, 0 failed
+build/test_link
+event+reply request took 0 ms
+request timeout fired after 200 ms (limit 200)
+attempt 1 failed, retry in 22 ms (allowed 16..24)
+attempt 2 failed, retry in 40 ms (allowed 32..48)
+attempt 3 failed, retry in 73 ms (allowed 64..96)
+attempt 4 failed, retry in 69 ms (allowed 64..96)
+550 ms idle: 5 pings sent, 5 pongs received
+hung peer declared dead after 402 ms (dead_ms 400)
+67 checks, 0 failed
+build/test_json
+183 checks, 0 failed
+build/fuzz_json 100000 1
+seed 1
+100000 inputs: no crash, no invariant broken
+build/test_config
+37 checks, 0 failed
+build/test_auth
+17 checks, 0 failed
+build/test_audit
+11 checks, 0 failed
+build/test_tls
+13 checks, 0 failed
+build/test_helper
+9 checks, 0 failed
+build/test_agent
+37 checks, 0 failed
+build/test_roles
+test_roles: 110 checks, 0 failed
+build/test_hist
+test_hist: 124 checks, 0 failed
+build/test_fault
+test_fault: 71 checks, 0 failed
+build/test_recovery
+test_recovery: 13 checks, 0 failed
+build/test_diag
+test_diag: 200 checks, 0 failed
+build/test_cliutil
+test_cliutil: 39 checks, 0 failed
+build/test_req
+test_req: 33 checks, 0 failed
+build/test_cfg7
+test_cfg7: 35 checks, 0 failed
+build/test_hcall
+test_hcall: 23 checks, 0 failed
+build/test_notify
+test_notify: 19 checks, 0 failed
+build/test_fleetconf
+test_fleetconf: 20 checks, 0 failed
+build/fuzz_s7 50000 1
+seed 1
+50000 inputs across 7 targets: no crash, no invariant broken
+! strings build/elms-agent build/elms-helper | grep -q 'test-echo'

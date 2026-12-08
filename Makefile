@@ -134,8 +134,10 @@ $(BUILD)/fuzz_s7: tests/stress/fuzz_s7.c controller/fleetconf.c $(MGMT_SRC) $(JS
 
 
 
-test: all $(TEST_BINS)
-	$(BUILD)/test_proto
+test-bins: all $(TEST_BINS)
+
+test: test-bins
+	scripts/run-tests.sh $(BUILD)
 	$(BUILD)/fuzz_proto 200000 1
 	$(BUILD)/test_conn
 	$(BUILD)/fuzz_conn 20000 1
@@ -166,3 +168,22 @@ test: all $(TEST_BINS)
 
 clean:
 	rm -rf $(BUILD)
+
+FUZZ_SEEDS ?= 10
+fuzz: test-bins
+	@for s in $$(seq 1 $(FUZZ_SEEDS)); do \
+	  $(BUILD)/fuzz_proto 100000 $$s && $(BUILD)/fuzz_conn 10000 $$s && \
+	  $(BUILD)/fuzz_json 50000 $$s && $(BUILD)/fuzz_s7 100000 $$s || exit 1; done
+
+valgrind:
+	$(MAKE) SAN= BUILD=build-vg test-bins
+	scripts/run-valgrind.sh build-vg
+
+it: test-bins
+	for t in tests/integration/it_*.sh; do case $$t in *root*) ;; *) $$t || exit 1;; esac; done
+
+release-check:
+	@for f in build/elms-agent build/elms-helper build/aarch64/elms-agent build/aarch64/elms-helper; do \
+	  [ -f $$f ] && strings $$f | grep -q 'test-echo' && { echo "test entries in $$f"; exit 1; }; done; true
+
+check-all: test valgrind fuzz it release-check

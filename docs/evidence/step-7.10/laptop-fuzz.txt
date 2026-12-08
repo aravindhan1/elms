@@ -1,0 +1,274 @@
+
+mode 0: pure noise
+  bad type                  2
+  bad version             106
+  bad magic             32678
+  incomplete frame        548
+
+mode 1: damaged valid frame
+  bad checksum          20763
+  payload too large      2061
+  bad flags               737
+  bad type                766
+  bad version             815
+  bad magic               850
+  ok                       36
+  incomplete frame       7305
+
+mode 2: good start + random rest
+  payload too large     26633
+  incomplete frame       6700
+
+100000 inputs: no crash, no invariant broken
+seed 1
+10000 rounds: no crash
+seed 1
+50000 inputs: no crash, no invariant broken
+seed 1
+100000 inputs across 7 targets: no crash, no invariant broken
+
+mode 0: pure noise
+  bad type                  2
+  bad version             122
+  bad magic             32703
+  incomplete frame        507
+
+mode 1: damaged valid frame
+  bad checksum          20539
+  payload too large      2079
+  bad flags               776
+  bad type                803
+  bad version             867
+  bad magic               896
+  ok                       29
+  incomplete frame       7344
+
+mode 2: good start + random rest
+  payload too large     26671
+  incomplete frame       6662
+
+100000 inputs: no crash, no invariant broken
+seed 2
+10000 rounds: no crash
+seed 2
+50000 inputs: no crash, no invariant broken
+seed 2
+100000 inputs across 7 targets: no crash, no invariant broken
+
+mode 0: pure noise
+  bad version             120
+  bad magic             32691
+  incomplete frame        523
+
+mode 1: damaged valid frame
+  bad checksum          20593
+  payload too large      2119
+  bad flags               782
+  bad type                761
+  bad version             838
+  bad magic               798
+  ok                       33
+  incomplete frame       7409
+
+mode 2: good start + random rest
+  payload too large     26525
+  incomplete frame       6808
+
+100000 inputs: no crash, no invariant broken
+seed 3
+10000 rounds: no crash
+seed 3
+50000 inputs: no crash, no invariant broken
+seed 3
+100000 inputs across 7 targets: no crash, no invariant broken
+
+mode 0: pure noise
+  bad type                  2
+  bad version             116
+  bad magic             32739
+  incomplete frame        477
+
+mode 1: damaged valid frame
+  bad checksum          20544
+  payload too large      2081
+  bad flags               767
+  bad type                750
+  bad version             875
+  bad magic               849
+  ok                       35
+  incomplete frame       7432
+
+mode 2: good start + random rest
+  payload too large     26642
+  incomplete frame       6691
+
+100000 inputs: no crash, no invariant broken
+seed 4
+10000 rounds: no crash
+seed 4
+50000 inputs: no crash, no invariant broken
+seed 4
+100000 inputs across 7 targets: no crash, no invariant broken
+
+mode 0: pure noise
+  bad version             114
+  bad magic             32703
+  incomplete frame        517
+
+mode 1: damaged valid frame
+  bad checksum          20393
+  payload too large      2221
+  bad flags               816
+  bad type                756
+  bad version             844
+  bad magic               857
+  ok                       35
+  incomplete frame       7411
+
+mode 2: good start + random rest
+  payload too large     26690
+  incomplete frame       6643
+
+100000 inputs: no crash, no invariant broken
+seed 5
+10000 rounds: no crash
+seed 5
+50000 inputs: no crash, no invariant broken
+seed 5
+100000 inputs across 7 targets: no crash, no invariant broken
+
+mode 0: pure noise
+  bad version             141
+  bad magic             32678
+  incomplete frame        515
+
+mode 1: damaged valid frame
+  bad checksum          20496
+  payload too large      2196
+  bad flags               747
+  bad type                770
+  bad version             841
+  bad magic               876
+  ok                       37
+  incomplete frame       7370
+
+mode 2: good start + random rest
+  payload too large     26624
+  incomplete frame       6709
+
+100000 inputs: no crash, no invariant broken
+seed 6
+10000 rounds: no crash
+seed 6
+50000 inputs: no crash, no invariant broken
+seed 6
+100000 inputs across 7 targets: no crash, no invariant broken
+
+mode 0: pure noise
+  bad version             125
+  bad magic             32703
+  incomplete frame        506
+
+mode 1: damaged valid frame
+  bad checksum          20618
+  payload too large      2082
+  bad flags               776
+  bad type                783
+  bad version             817
+  bad magic               834
+  ok                       31
+  incomplete frame       7392
+
+mode 2: good start + random rest
+  payload too large     26794
+  incomplete frame       6539
+
+100000 inputs: no crash, no invariant broken
+seed 7
+10000 rounds: no crash
+seed 7
+50000 inputs: no crash, no invariant broken
+seed 7
+100000 inputs across 7 targets: no crash, no invariant broken
+
+mode 0: pure noise
+  bad version             122
+  bad magic             32691
+  incomplete frame        521
+
+mode 1: damaged valid frame
+  bad checksum          20495
+  payload too large      2112
+  bad flags               742
+  bad type                748
+  bad version             901
+  bad magic               870
+  ok                       26
+  incomplete frame       7439
+
+mode 2: good start + random rest
+  payload too large     26666
+  incomplete frame       6667
+
+100000 inputs: no crash, no invariant broken
+seed 8
+10000 rounds: no crash
+seed 8
+50000 inputs: no crash, no invariant broken
+seed 8
+100000 inputs across 7 targets: no crash, no invariant broken
+
+mode 0: pure noise
+  bad version             128
+  bad magic             32678
+  incomplete frame        528
+
+mode 1: damaged valid frame
+  bad checksum          20628
+  payload too large      2046
+  bad flags               773
+  bad type                748
+  bad version             840
+  bad magic               860
+  ok                       28
+  incomplete frame       7410
+
+mode 2: good start + random rest
+  payload too large     26638
+  incomplete frame       6695
+
+100000 inputs: no crash, no invariant broken
+seed 9
+10000 rounds: no crash
+seed 9
+50000 inputs: no crash, no invariant broken
+seed 9
+100000 inputs across 7 targets: no crash, no invariant broken
+
+mode 0: pure noise
+  bad type                  1
+  bad version             124
+  bad magic             32710
+  incomplete frame        499
+
+mode 1: damaged valid frame
+  bad checksum          20648
+  payload too large      2108
+  bad flags               746
+  bad type                760
+  bad version             842
+  bad magic               808
+  ok                       35
+  incomplete frame       7386
+
+mode 2: good start + random rest
+  payload too large     26725
+  incomplete frame       6608
+
+100000 inputs: no crash, no invariant broken
+seed 10
+10000 rounds: no crash
+seed 10
+50000 inputs: no crash, no invariant broken
+seed 10
+100000 inputs across 7 targets: no crash, no invariant broken

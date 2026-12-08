@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,67 +12,191 @@
 #include "elms_roles.h"
 #include "fleetconf.h"
 
-static uint64_t rng_state;
+static uint64_t rs;
+static uint32_t rnd(void) { rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; return (uint32_t)(rs >> 32); }
 
-static uint64_t xorshift64(void)
+static const char *DICT[] = {
+    ":", "\n", "\r\n", "admin", "viewer", "operator", "#", "{\"metric\":\"cpu\"",
+    ",\"last_s\":", "\"name\":\"df\"", "}", "0", "-1", "99999999999", "1e3", "12.5",
+    "[defaults]\nhost=127.0.0.1\n", "90s", "15m", "1h", "2d", "\\u0000", "\xff"
+};
+
+static size_t mutate(uint8_t *b, size_t n, size_t cap)
 {
-    uint64_t x = rng_state;
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
-    rng_state = x;
-    return x;
+    size_t dcnt = sizeof(DICT) / sizeof(DICT[0]);
+    for (int k = 1 + (int)(rnd() % 4); k > 0; k--) {
+        switch (rnd() % 5) {
+        case 0: if (n) b[rnd() % n] ^= (uint8_t)(1u << (rnd() % 8)); break;
+        case 1: if (n) b[rnd() % n] = (uint8_t)rnd(); break;
+        case 2: if (n > 1) n = rnd() % n; break;
+        case 3: {
+            const char *d = DICT[rnd() % dcnt];
+            size_t i = n ? rnd() % n : 0, l = strlen(d);
+            if (n + l <= cap) { memmove(b + i + l, b + i, n - i); memcpy(b + i, d, l); n += l; }
+            break;
+        }
+        case 4: if (n) {
+            size_t i = rnd() % n, l = 1 + rnd() % (n - i);
+            if (n + l <= cap) { memmove(b + i + l, b + i, n - i); n += l; }
+            break;
+        }
+        }
+    }
+    return n;
 }
 
-static void fill_fuzz(char *buf, size_t len)
+static void check_no_secret(const char *err)
 {
-    static const char dict[] =
-        "{\"metric\":\"cpu\",\"last_s\":3600,\"max_points\":60,"
-        "\"active\":true,\"since_id\":0,\"limit\":50,\"name\":\"df\","
-        "admin:0123456789abcdef:laptop[defaults]\nhost=127.0.0.1\n90s15m1h2d\n\0\xff\n\r\"\\[]{},:-";
-    size_t dlen = sizeof(dict) - 1;
-    for (size_t i = 0; i < len; i++) {
-        uint64_t r = xorshift64();
-        if ((r & 3u) == 0)
-            buf[i] = (char)(r >> 8);
-        else
-            buf[i] = dict[(r >> 8) % dlen];
+    int hex = 0;
+    for (size_t i = 0; err[i]; i++) {
+        char c = err[i];
+        if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+            if (++hex >= 32) abort();
+        } else {
+            hex = 0;
+        }
     }
-    buf[len] = '\0';
+}
+static void s7_target(int t, const uint8_t *in, size_t n)
+{
+    uint8_t *h = malloc(n ? n : 1);
+    char *z = malloc(n + 1);
+    if (!h || !z) abort();
+    if (n) memcpy(h, in, n);
+    if (n) memcpy(z, in, n);
+    z[n] = '\0';
+
+    char err[200] = "";
+    const char *why = NULL;
+
+    switch (t) {
+    case 0: {
+        elms_tokens_t tk;
+        if (elms_tokens_parse(z, &tk, err, sizeof(err)) == 0) {
+            if (tk.n < 1 || tk.n > ELMS_TOKENS_MAX) abort();
+        } else {
+            check_no_secret(err);
+        }
+        break;
+    }
+    case 1: {
+        long long s = -7;
+        if (elms_parse_duration(z, &s) == 0) {
+            if (s < 1 || s > 2592000) abort();
+        } else if (s != -7) {
+            abort();
+        }
+        break;
+    }
+    case 2: {
+        elms_req_hist_t r;
+        if (elms_req_hist((char *)h, n, &r, &why) == 0) {
+            if (r.last_s < 10 || r.last_s > 86400 || r.max_points < 10 || r.max_points > 600) abort();
+        } else if (!why) {
+            abort();
+        }
+        break;
+    }
+    case 3: {
+        elms_req_faults_t r;
+        if (elms_req_faults((char *)h, n, &r, &why) == 0) {
+            if (r.limit < 1 || r.limit > 100) abort();
+        } else if (!why) {
+            abort();
+        }
+        break;
+    }
+    case 4: {
+        char name[33];
+        if (elms_req_diag((char *)h, n, name, &why) == 0) {
+            size_t l = strlen(name);
+            if (l < 1 || l > 32) abort();
+        } else if (!why) {
+            abort();
+        }
+        break;
+    }
+    case 5: {
+        char tmp[] = "/tmp/elms_f5_XXXXXX";
+        int fd = mkstemp(tmp);
+        if (fd >= 0) {
+            if (n) (void)write(fd, in, n);
+            close(fd);
+            elms_faults_t *fl = elms_faults_create(tmp, 64, NULL, NULL);
+            if (fl) {
+                (void)elms_faults_load(fl, 1700000000u);
+                elms_fault_t out[40];
+                int cnt = elms_faults_list(fl, 0, 0, 40, out, 40);
+                if (cnt > 32) abort();
+                elms_faults_destroy(fl);
+            }
+            unlink(tmp);
+        }
+        break;
+    }
+    case 6: {
+        elms_fleet_t fl;
+        if (elms_fleet_parse(z, &fl, err, sizeof(err)) == 0) {
+            if (fl.n_dev < 0 || fl.n_dev > ELMS_FLEET_MAX_DEVICES) abort();
+        }
+        break;
+    }
+    }
+    free(h);
+    free(z);
+}
+
+static int run_regress(const char *dir)
+{
+    for (int t = 0; t < 7; t++) {
+        char sub[256];
+        snprintf(sub, sizeof(sub), "%s/%d", dir, t);
+        DIR *d = opendir(sub);
+        if (!d) continue;
+        struct dirent *de;
+        while ((de = readdir(d)) != NULL) {
+            if (de->d_name[0] == '.') continue;
+            char fp[512];
+            snprintf(fp, sizeof(fp), "%s/%s", sub, de->d_name);
+            FILE *f = fopen(fp, "rb");
+            if (!f) continue;
+            uint8_t buf[8192];
+            size_t n = fread(buf, 1, sizeof(buf), f);
+            fclose(f);
+            s7_target(t, buf, n);
+        }
+        closedir(d);
+    }
+    return 0;
 }
 
 int main(int argc, char *argv[])
 {
-    long rounds = (argc > 1) ? atol(argv[1]) : 50000;
-    uint64_t seed = (argc > 2) ? strtoull(argv[2], NULL, 10) : 1;
-    if (seed == 0) seed = 1;
-    rng_state = seed * 0x9E3779B97F4A7C15ULL;
+    if (argc == 3 && strcmp(argv[1], "--regress") == 0)
+        return run_regress(argv[2]);
 
-    char buf[1025];
-    for (long i = 0; i < rounds; i++) {
-        size_t len = (size_t)(xorshift64() % 1024);
-        fill_fuzz(buf, len);
+    static const char *const SEEDS[7] = {
+        "admin:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:laptop\n",
+        "15m",
+        "{\"metric\":\"cpu\",\"last_s\":3600,\"max_points\":60}",
+        "{\"active\":true,\"since_id\":0,\"limit\":50}",
+        "{\"name\":\"uptime\"}",
+        "{\"ev\":\"raise\",\"id\":1,\"sev\":2,\"ts\":1700000000,\"key\":\"cpu:\",\"detail\":\"95%\"}\n",
+        "[defaults]\nport=5555\n[node1]\nhost=127.0.0.1\n"
+    };
 
-        const char *why = NULL;
-        elms_req_hist_t rh;
-        elms_req_faults_t rf;
-        char dname[33];
-        (void)elms_req_hist(buf, len, &rh, &why);
-        (void)elms_req_faults(buf, len, &rf, &why);
-        (void)elms_req_diag(buf, len, dname, &why);
+    long iters = (argc > 1) ? atol(argv[1]) : 50000;
+    uint32_t seed = (argc > 2) ? (uint32_t)strtoul(argv[2], NULL, 10) : 1u;
+    rs = seed ? seed : 1u;
 
-        elms_tokens_t toks;
-        char err[128];
-        (void)elms_tokens_parse(buf, &toks, err, sizeof(err));
-
-        long long sec = 0;
-        (void)elms_parse_duration(buf, &sec);
-
-        elms_fleet_t fl;
-        (void)elms_fleet_parse(buf, &fl, err, sizeof(err));
+    uint8_t buf[1024];
+    for (long i = 0; i < iters; i++) {
+        int t = (int)(i % 7);
+        size_t n = strlen(SEEDS[t]);
+        memcpy(buf, SEEDS[t], n);
+        n = mutate(buf, n, sizeof(buf));
+        s7_target(t, buf, n);
     }
-
-    printf("seed %llu\n%ld inputs: no crash, no invariant broken\n",
-           (unsigned long long)seed, rounds);
+    printf("seed %u\n%ld inputs across 7 targets: no crash, no invariant broken\n", seed, iters);
     return 0;
 }
