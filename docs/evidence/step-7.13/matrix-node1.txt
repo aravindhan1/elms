@@ -1,0 +1,8 @@
+2026-12-08T11:25:09+05:30 PASS   0   s HW-00 info
+2026-12-08T11:25:13+05:30 PASS   4   s HW-04 net
+2026-12-08T11:25:13+05:30 PASS   0   s HW-06 svc
+2026-12-08T11:25:14+05:30 PASS   1   s HW-13 diag
+2026-12-08T11:25:53+05:30 PASS   39  s HW-14 wdog
+2026-12-08T11:25:54+05:30 PASS   1   s HW-19 reload
+→ Overall exposure level for elms-agent.service: 3.2 OK :-)
+→ Overall exposure level for elms-helper.service: 4.1 OK :-)

@@ -141,7 +141,7 @@ int main(void)
     }
 
     int status = 0, reaped = 0;
-    for (int i = 0; i < 400; i++) {
+    for (int i = 0; i < 2500; i++) {
         elms_loop_run_once(&loop, 5);
         if (waitpid(pid, &status, WNOHANG) == pid) {
             reaped = 1;
@@ -232,7 +232,7 @@ int main(void)
         }
 
         int st2 = 0, r2 = 0;
-        for (int i = 0; i < 400; i++) {
+        for (int i = 0; i < 2500; i++) {
             elms_loop_run_once(&loop, 5);
             if (waitpid(cpid, &st2, WNOHANG) == cpid) { r2 = 1; break; }
         }

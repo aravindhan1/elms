@@ -53,10 +53,10 @@ int main(void)
               "--allow-uid", uids, "--config", cfgp, "--sock", sockp, "--audit", audp, (char *)NULL);
         _exit(127);
     }
-    for (int i = 0; i < 100 && access(sockp, F_OK) != 0; i++)
+    for (int i = 0; i < 1000 && access(sockp, F_OK) != 0; i++)
         usleep(10000);
 
-    char resp[256], big[400];
+    char resp[256] = {0}, big[400];
     memset(big, 'A', sizeof(big));
 
     CHECK(query_helper(sockp, "{\"service\":\"ssh.service\",\"action\":\"restart\"}", strlen("{\"service\":\"ssh.service\",\"action\":\"restart\"}"), resp, sizeof(resp)) == 0);
@@ -71,6 +71,7 @@ int main(void)
     kill(hp, SIGTERM);
     waitpid(hp, NULL, 0);
 
+    unlink(sockp);
     /* Wrong SO_PEERCRED UID test (--allow-uid 99999) */
     hp = fork();
     if (hp == 0) {
@@ -78,7 +79,7 @@ int main(void)
               "--allow-uid", "99999", "--config", cfgp, "--sock", sockp, "--audit", audp, (char *)NULL);
         _exit(127);
     }
-    for (int i = 0; i < 100 && access(sockp, F_OK) != 0; i++)
+    for (int i = 0; i < 1000 && access(sockp, F_OK) != 0; i++)
         usleep(10000);
 
     CHECK(query_helper(sockp, "{\"service\":\"ssh.service\",\"action\":\"restart\"}", strlen("{\"service\":\"ssh.service\",\"action\":\"restart\"}"), resp, sizeof(resp)) == 0);

@@ -1,0 +1,29 @@
+SUITE            RESULT   DETAIL
+test_proto       ok       218 checks, 0 failed
+fuzz_proto       ok       50000 inputs: no crash, no invariant broken
+test_conn        ok       114 checks, 0 failed
+fuzz_conn        ok       5000 rounds: no crash
+test_loop        ok       ok
+test_server      ok       109 checks, 0 failed
+test_link        ok       67 checks, 0 failed
+test_json        ok       183 checks, 0 failed
+fuzz_json        ok       50000 inputs: no crash, no invariant broken
+test_config      ok       37 checks, 0 failed
+test_auth        ok       17 checks, 0 failed
+test_audit       ok       11 checks, 0 failed
+test_tls         ok       13 checks, 0 failed
+test_helper      ok       9 checks, 0 failed
+test_agent       ok       37 checks, 0 failed
+test_roles       ok       test_roles: 110 checks, 0 failed
+test_hist        ok       test_hist: 124 checks, 0 failed
+test_fault       ok       test_fault: 71 checks, 0 failed
+test_recovery    ok       test_recovery: 13 checks, 0 failed
+test_diag        ok       test_diag: 200 checks, 0 failed
+test_cliutil     ok       test_cliutil: 39 checks, 0 failed
+test_req         ok       test_req: 33 checks, 0 failed
+test_cfg7        ok       test_cfg7: 35 checks, 0 failed
+test_hcall       ok       test_hcall: 23 checks, 0 failed
+test_notify      ok       test_notify: 19 checks, 0 failed
+test_fleetconf   ok       test_fleetconf: 20 checks, 0 failed
+fuzz_s7          ok       50000 inputs across 7 targets: no crash, no invariant broken
+27/27 suites passed

@@ -1,0 +1,3 @@
+test_proto       ok   processes=1
+test_conn        ok   processes=1
+test_loop        ok   processes=1

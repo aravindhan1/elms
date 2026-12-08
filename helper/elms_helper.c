@@ -573,6 +573,10 @@ int main(int argc, char *argv[])
             if (au != NULL)
                 (void)elms_audit_reopen(au);
         }
+        struct pollfd ap = { .fd = lfd, .events = POLLIN };
+        int apr = poll(&ap, 1, 200);
+        if (apr == 0) continue;
+        if (apr < 0) { if (errno == EINTR) continue; break; }
         int cfd = accept4(lfd, NULL, NULL, SOCK_CLOEXEC);
         if (cfd < 0) {
             if (errno == EINTR)
