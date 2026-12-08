@@ -36,7 +36,7 @@ TOOL_BINS = $(addprefix $(BUILD)/,$(TOOLS))
 S7_TESTS  = test_roles test_hist test_fault test_recovery test_diag test_cliutil test_req
 TESTS     = test_proto fuzz_proto test_conn fuzz_conn test_loop test_server test_link \
             test_json fuzz_json test_config test_auth test_audit test_tls test_helper test_agent \
-            $(S7_TESTS) test_cfg7
+            $(S7_TESTS) test_cfg7 test_hcall
 TEST_BINS = $(addprefix $(BUILD)/,$(TESTS))
 
 .PHONY: all agent cli helper tools test clean
@@ -68,7 +68,7 @@ $(BUILD)/libelms_comm.a: $(BUILD)/elms_proto.o $(BUILD)/elms_conn.o $(BUILD)/elm
                          $(BUILD)/elms_server.o $(BUILD)/elms_link.o $(BUILD)/elms_tls.o
 	rm -f $@; $(AR) rcs $@ $^
 
-$(BUILD)/elms-agent: $(BUILD)/agent_main.o $(BUILD)/elms_agent.o $(BUILD)/elms_config.o $(BUILD)/elms_audit.o $(BUILD)/elms_auth.o $(LIBS_A)
+$(BUILD)/elms-agent: $(BUILD)/agent_main.o $(BUILD)/elms_agent.o $(BUILD)/elms_hcall.o $(BUILD)/elms_config.o $(BUILD)/elms_audit.o $(BUILD)/elms_auth.o $(LIBS_A)
 	$(CC) $(CFLAGS) -o $@ $(filter %.o,$^) $(LDLIBS)
 $(BUILD)/elms-cli: $(BUILD)/elms-cli.o $(LIBS_A)
 	$(CC) $(CFLAGS) -o $@ $< $(LDLIBS)
@@ -106,14 +106,21 @@ $(BUILD)/test_tls: tests/unit/test_tls.c communication/elms_tls.c $(HDRS) | $(BU
 	$(T) tests/unit/test_tls.c communication/elms_tls.c -lssl -lcrypto
 $(BUILD)/test_helper: tests/unit/test_helper.c agent/elms_config.c agent/elms_audit.c $(JSON_SRC) core/service/elms_service.c $(DIAG_SRC) $(BUILD)/elms-helper $(HDRS) | $(BUILD)
 	$(T) tests/unit/test_helper.c agent/elms_config.c agent/elms_audit.c $(JSON_SRC) core/service/elms_service.c $(DIAG_SRC) -lssl -lcrypto -lm
-$(BUILD)/test_agent: tests/unit/test_agent.c $(AGENT_SRC) $(COMM_SRC) $(JSON_SRC) $(BACK_SRC) $(MGMT_SRC) $(HDRS) | $(BUILD)
-	$(T) tests/unit/test_agent.c $(AGENT_SRC) $(COMM_SRC) $(JSON_SRC) $(BACK_SRC) $(MGMT_SRC) -lssl -lcrypto -lm
+$(BUILD)/test_agent: tests/unit/test_agent.c $(AGENT_SRC) agent/elms_hcall.c $(COMM_SRC) $(JSON_SRC) $(BACK_SRC) $(MGMT_SRC) $(HDRS) | $(BUILD)
+	$(T) tests/unit/test_agent.c $(AGENT_SRC) agent/elms_hcall.c $(COMM_SRC) $(JSON_SRC) $(BACK_SRC) $(MGMT_SRC) -lssl -lcrypto -lm
 
 # Section 7 suites
 $(addprefix $(BUILD)/,$(S7_TESTS)): $(BUILD)/%: tests/unit/%.c $(MGMT_SRC) $(JSON_SRC) $(HDRS) | $(BUILD)
 	$(T) $< $(MGMT_SRC) $(JSON_SRC) -lm
 $(BUILD)/test_cfg7: tests/unit/test_cfg7.c agent/elms_config.c $(DIAG_SRC) $(HDRS) | $(BUILD)
 	$(T) tests/unit/test_cfg7.c agent/elms_config.c $(DIAG_SRC) -lm
+
+$(BUILD)/elms-helper-test: helper/elms_helper.c agent/elms_config.c agent/elms_audit.c $(JSON_SRC) core/service/elms_service.c $(DIAG_SRC) $(HDRS) | $(BUILD)
+	$(T) -DELMS_DIAG_TEST helper/elms_helper.c agent/elms_config.c agent/elms_audit.c $(JSON_SRC) core/service/elms_service.c $(DIAG_SRC) -lssl -lcrypto -lm
+
+$(BUILD)/test_hcall: tests/unit/test_hcall.c agent/elms_hcall.c communication/elms_loop.c $(BUILD)/elms-helper-test $(HDRS) | $(BUILD)
+	$(T) tests/unit/test_hcall.c agent/elms_hcall.c communication/elms_loop.c
+
 
 test: all $(TEST_BINS)
 	$(BUILD)/test_proto
@@ -139,6 +146,8 @@ test: all $(TEST_BINS)
 	$(BUILD)/test_cliutil
 	$(BUILD)/test_req
 	$(BUILD)/test_cfg7
+	$(BUILD)/test_hcall
+	! strings $(BUILD)/elms-agent $(BUILD)/elms-helper | grep -q 'test-echo'
 
 clean:
 	rm -rf $(BUILD)

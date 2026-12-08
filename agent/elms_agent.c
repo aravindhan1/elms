@@ -17,8 +17,11 @@
 
 #include "elms_audit.h"
 #include "elms_auth.h"
+#include "elms_diag.h"
 #include "elms_fault.h"
+#include "elms_hcall.h"
 #include "elms_hist.h"
+#include "elms_recovery.h"
 #include "elms_req.h"
 #include "elms_roles.h"
 #include "elms_json.h"
@@ -54,6 +57,7 @@ typedef struct {
     elms_role_t role;
     int         tok_idx;
     char        token_name[ELMS_TOKEN_NAME_MAX + 1];
+    uint32_t    gen;
 } client_auth_t;
 
 struct elms_agent {
@@ -79,6 +83,19 @@ struct elms_agent {
     unsigned long long  prev_rx, prev_tx;
     long long           prev_ms;
     int                 have_prev, sample_fail_n;
+    elms_hcall_t       *hcall;
+    elms_rec_t         *rec;
+    int                 sup_tfd;
+    elms_watch_t       *sup_tw;
+    int                 svc_poll_cd;
+    int                 status_inflight;
+    int                 status_timeouts;
+    uint8_t             svc_fail_streak[ELMS_CFG_MAX_SERVICES];
+    long long           rec_due_ms[ELMS_CFG_MAX_SERVICES];
+    long long           rec_verify_ms[ELMS_CFG_MAX_SERVICES];
+    int                 diag_busy;
+    int                 helper_down;
+    uint32_t            next_client_gen;
 };
 
 static char g_resp[RESP_MAX];                   /* one reply at a time: single thread */
@@ -434,63 +451,6 @@ static void h_faults(elms_agent_t *a, elms_client_t *c, const elms_msg_t *m)
 
 /* ---------------- request handlers ---------------- */
 
-static int call_helper(const char *sock_path, const char *svc, const char *act,
-                       char *state_out, size_t state_cap, char *err_code, size_t code_cap)
-{
-    int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
-    if (fd < 0)
-        return -1;
-
-    struct timeval tv = { .tv_sec = 4, .tv_usec = 0 };
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-
-    struct sockaddr_un addr;
-    memset(&addr, 0, sizeof(addr));
-    addr.sun_family = AF_UNIX;
-    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", sock_path);
-
-    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
-        close(fd);
-        return -1;
-    }
-
-    char req[160], resp[256];
-    elms_jw_t w;
-    elms_jw_init(&w, req, sizeof(req));
-    elms_jw_obj_begin(&w);
-    elms_jw_kstr(&w, "service", svc);
-    elms_jw_kstr(&w, "action", act);
-    elms_jw_obj_end(&w);
-    int qn = elms_jw_finish(&w);
-    if (qn <= 0 || send(fd, req, (size_t)qn, MSG_NOSIGNAL) != qn) {
-        close(fd);
-        return -1;
-    }
-
-    ssize_t rn = recv(fd, resp, sizeof(resp) - 1, 0);
-    close(fd);
-    if (rn <= 0)
-        return -1;
-    resp[rn] = '\0';
-
-    elms_jtok_t tk[16];
-    int nt = elms_json_parse(resp, (size_t)rn, tk, 16);
-    int ok = 0, vok = (nt >= 1) ? elms_json_get(resp, tk, 0, "ok") : -1;
-    if (vok < 0 || elms_json_bool(resp, tk, vok, &ok) != 0)
-        return -1;
-    if (ok) {
-        int vst = elms_json_get(resp, tk, 0, "state");
-        if (vst < 0 || elms_json_str(resp, tk, vst, state_out, state_cap) != 0)
-            snprintf(state_out, state_cap, "unknown");
-        return 0;
-    }
-    int vc = elms_json_get(resp, tk, 0, "code");
-    if (vc < 0 || elms_json_str(resp, tk, vc, err_code, code_cap) != 0)
-        snprintf(err_code, code_cap, "failed");
-    return 1;
-}
-
 static void h_auth(elms_agent_t *a, elms_client_t *c, const elms_msg_t *m)
 {
     client_auth_t *ca = elms_client_user(c);
@@ -561,6 +521,7 @@ static void h_hello(elms_agent_t *a, elms_client_t *c, uint32_t id)
         elms_jw_str(&w, "roles");
         elms_jw_str(&w, "history");
         elms_jw_str(&w, "faults");
+        elms_jw_str(&w, "diag");
         elms_jw_str(&w, "logs_since");
         elms_jw_arr_end(&w);
     }
@@ -759,6 +720,100 @@ static void h_services(elms_agent_t *a, elms_client_t *c, uint32_t id)
     send_json(c, id, ELMS_MSG_GET_SERVICES, &w);
 }
 
+typedef struct {
+    elms_agent_t  *a;
+    elms_client_t *c;
+    uint32_t       client_gen;
+    uint32_t       req_id;
+    char           peer[64];
+    char           who[96];
+    char           svc[64];
+    char           act[16];
+} act_ctx_t;
+
+static void helper_reach_update(elms_agent_t *a, int hcall_status)
+{
+    if (hcall_status == -3) {
+        if (!a->helper_down) {
+            a->helper_down = 1;
+            f_raise(a, "helper:ipc", "error", "helper socket unreachable");
+        }
+    } else if (a->helper_down) {
+        a->helper_down = 0;
+        f_resolve(a, "helper:ipc", "helper reachable again");
+    }
+}
+
+static void on_action_done(int status, const uint8_t *resp, size_t n, void *arg)
+{
+    act_ctx_t *ctx = arg;
+    elms_agent_t *a = ctx->a;
+    const char *result = "failed";
+    char st_buf[32] = "unknown";
+
+    helper_reach_update(a, status);
+
+    if (status == 0 && resp != NULL && n > 0) {
+        elms_jtok_t tk[16];
+        const char *s = (const char *)resp;
+        int nt = elms_json_parse(s, n, tk, 16);
+        int vok = (nt >= 1) ? elms_json_get(s, tk, 0, "ok") : -1;
+        int ok_b = 0;
+        if (vok >= 0 && elms_json_bool(s, tk, vok, &ok_b) == 0) {
+            if (ok_b) {
+                int vst = elms_json_get(s, tk, 0, "state");
+                if (vst < 0 || elms_json_str(s, tk, vst, st_buf, sizeof(st_buf)) != 0)
+                    snprintf(st_buf, sizeof(st_buf), "unknown");
+                result = "ok";
+            } else {
+                int vc = elms_json_get(s, tk, 0, "code");
+                if (vc < 0 || elms_json_str(s, tk, vc, st_buf, sizeof(st_buf)) != 0)
+                    snprintf(st_buf, sizeof(st_buf), "failed");
+                result = st_buf;
+            }
+        }
+    } else if (status == -2) {
+        result = "timeout";
+    } else {
+        result = "unavailable";
+    }
+
+    int ok = (strcmp(result, "ok") == 0);
+    char detail[96];
+    snprintf(detail, sizeof(detail), "%s %s", ctx->act, ctx->svc);
+    int aud_err = 0;
+    if (a->audit != NULL &&
+        elms_audit_write(a->audit, 1, ctx->peer, ctx->who, "service_action", detail, result) != 0)
+        aud_err = 1;
+
+    logf_(a, ok ? "info" : "warning", "svc", 1, "%s: %s %s -> %s",
+          ctx->peer, ctx->act, ctx->svc, result);
+
+    client_auth_t *cur = (ctx->c != NULL) ? elms_client_user(ctx->c) : NULL;
+    if (cur != NULL && cur->gen == ctx->client_gen) {
+        if (aud_err) {
+            send_error(ctx->c, ctx->req_id, "audit_failed", "audit log write failed");
+        } else if (!ok) {
+            const char *msg = strcmp(result, "denied") == 0 ? "not permitted for this service"
+                            : strcmp(result, "timeout") == 0 ? "helper timed out"
+                            : strcmp(result, "unavailable") == 0 ? "helper unavailable"
+                            : "service action failed";
+            send_error(ctx->c, ctx->req_id, result, msg);
+        } else {
+            elms_jw_t w;
+            elms_jw_init(&w, g_resp, sizeof(g_resp));
+            elms_jw_obj_begin(&w);
+            elms_jw_kstr(&w, "service", ctx->svc);
+            elms_jw_kstr(&w, "action", ctx->act);
+            elms_jw_kstr(&w, "result", "ok");
+            elms_jw_kstr(&w, "state", st_buf);
+            elms_jw_obj_end(&w);
+            send_json(ctx->c, ctx->req_id, ELMS_MSG_SERVICE_ACTION, &w);
+        }
+    }
+    free(ctx);
+}
+
 static void h_action(elms_agent_t *a, elms_client_t *c, const elms_msg_t *m)
 {
     elms_jtok_t tk[REQ_TOKENS];
@@ -774,15 +829,12 @@ static void h_action(elms_agent_t *a, elms_client_t *c, const elms_msg_t *m)
         bad(c, m, "need {\"service\":\"..\",\"action\":\"..\"}");
         return;
     }
-    sanitize(svc);                              /* these strings reach the log */
+    sanitize(svc);
     sanitize(act);
 
     client_auth_t *ca = elms_client_user(c);
     char who[96];
-
     audit_who(who, sizeof(who), ca);
-    const char *result = "failed";
-    char st_buf[32] = "unknown";
 
     if (strcmp(act, "start") != 0 && strcmp(act, "stop") != 0 && strcmp(act, "restart") != 0) {
         bad(c, m, "action must be start, stop or restart");
@@ -792,7 +844,6 @@ static void h_action(elms_agent_t *a, elms_client_t *c, const elms_msg_t *m)
         int aid = strcmp(act, "start") == 0 ? ELMS_ACT_START :
                   strcmp(act, "stop") == 0  ? ELMS_ACT_STOP : ELMS_ACT_RESTART;
         char what[96];
-
         if (!elms_role_can_action(ca ? ca->role : ELMS_ROLE_NONE, aid)) {
             snprintf(what, sizeof(what), "%s %s", act, svc);
             deny_role(a, c, m, ca, what);
@@ -800,58 +851,201 @@ static void h_action(elms_agent_t *a, elms_client_t *c, const elms_msg_t *m)
         }
     }
 
-    if (!a->cfg.allow_service_actions) {
-        result = "disabled";
-    } else if (a->cfg.helper_sock[0] == '\0') {
-        result = "helper_unavailable";
-    } else {
-        char detail_pre[96];
-        snprintf(detail_pre, sizeof(detail_pre), "%s %s", act, svc);
-        if (a->audit != NULL &&
-            elms_audit_write(a->audit, 1, elms_client_peer(c), who, "agent_intent", detail_pre, "pending") != 0) {
-            send_error(c, m->request_id, "audit_failed", "audit log write failed; refusing action");
-            return;
-        }
-        char ecode[32] = "failed";
-        int hrc = call_helper(a->cfg.helper_sock, svc, act, st_buf, sizeof(st_buf), ecode, sizeof(ecode));
-        if (hrc == 0) {
-            result = "ok";
-        } else if (hrc == 1) {
-            snprintf(st_buf, sizeof(st_buf), "%s", ecode);
-            result = st_buf;
-        } else {
-            result = "helper_unavailable";
-        }
-    }
-
-    int ok = (strcmp(result, "ok") == 0);
     char detail[96];
     snprintf(detail, sizeof(detail), "%s %s", act, svc);
+
+    if (!a->cfg.allow_service_actions) {
+        if (a->audit != NULL &&
+            elms_audit_write(a->audit, 1, elms_client_peer(c), who, "service_action", detail, "disabled") != 0) {
+            send_error(c, m->request_id, "audit_failed", "audit log write failed");
+            return;
+        }
+        logf_(a, "warning", "svc", 1, "%s: %s %s -> disabled", elms_client_peer(c), act, svc);
+        send_error(c, m->request_id, "disabled", "service actions are disabled on this agent");
+        return;
+    }
+
+    if (a->cfg.helper_sock[0] == '\0' || a->hcall == NULL) {
+        send_error(c, m->request_id, "unavailable", "helper not configured");
+        return;
+    }
+
     if (a->audit != NULL &&
-        elms_audit_write(a->audit, 1, elms_client_peer(c), who, "service_action", detail, result) != 0) {
-        send_error(c, m->request_id, "audit_failed", "audit log write failed");
-        return;
-    }
-    logf_(a, ok ? "info" : "warning", "svc", 1, "%s: %s %s -> %s",
-          elms_client_peer(c), act, svc, result);
-
-    if (!ok) {
-        const char *msg = strcmp(result, "disabled") == 0 ? "service actions are disabled on this agent"
-                        : strcmp(result, "denied") == 0   ? "not permitted for this service"
-                        :                                   "service action failed";
-        send_error(c, m->request_id, result, msg);
+        elms_audit_write(a->audit, 1, elms_client_peer(c), who, "agent_intent", detail, "pending") != 0) {
+        send_error(c, m->request_id, "audit_failed", "audit log write failed; refusing action");
         return;
     }
 
+    act_ctx_t *ctx = calloc(1, sizeof(*ctx));
+    if (ctx == NULL) {
+        send_error(c, m->request_id, "internal", "out of memory");
+        return;
+    }
+    ctx->a = a;
+    ctx->c = c;
+    ctx->client_gen = ca ? ca->gen : 0;
+    ctx->req_id = m->request_id;
+    snprintf(ctx->peer, sizeof(ctx->peer), "%s", elms_client_peer(c));
+    snprintf(ctx->who, sizeof(ctx->who), "%s", who);
+    snprintf(ctx->svc, sizeof(ctx->svc), "%s", svc);
+    snprintf(ctx->act, sizeof(ctx->act), "%s", act);
+
+    char req[256];
     elms_jw_t w;
-    elms_jw_init(&w, g_resp, sizeof(g_resp));
+    elms_jw_init(&w, req, sizeof(req));
     elms_jw_obj_begin(&w);
+    elms_jw_kstr(&w, "op", "service");
     elms_jw_kstr(&w, "service", svc);
     elms_jw_kstr(&w, "action", act);
-    elms_jw_kstr(&w, "result", "ok");
-    elms_jw_kstr(&w, "state", st_buf);
     elms_jw_obj_end(&w);
-    send_json(c, m->request_id, ELMS_MSG_SERVICE_ACTION, &w);
+    int rn = elms_jw_finish(&w);
+
+    if (rn <= 0 || elms_hcall_submit(a->hcall, req, (size_t)rn, 17000, on_action_done, ctx) != 0) {
+        free(ctx);
+        send_error(c, m->request_id, "busy", "helper queue full");
+    }
+}
+
+typedef struct {
+    elms_agent_t  *a;
+    elms_client_t *c;
+    uint32_t       client_gen;
+    uint32_t       req_id;
+    char           peer[64];
+    char           who[96];
+    char           name[33];
+    long long      start_ms;
+} diag_ctx_t;
+
+static void on_diag_done(int status, const uint8_t *resp, size_t n, void *arg)
+{
+    diag_ctx_t *ctx = arg;
+    elms_agent_t *a = ctx->a;
+    a->diag_busy = 0;
+    helper_reach_update(a, status);
+
+    long long dur = elms_now_ms() - ctx->start_ms;
+    char aud_detail[128];
+    snprintf(aud_detail, sizeof(aud_detail), "%s (%lldms)", ctx->name, dur);
+
+    if (status != 0 || resp == NULL || n == 0) {
+        const char *code = (status == -2) ? "timeout" : "unavailable";
+        if (a->audit != NULL)
+            (void)elms_audit_write(a->audit, 1, ctx->peer, ctx->who, "diag_run", aud_detail, code);
+        client_auth_t *cur = (ctx->c != NULL) ? elms_client_user(ctx->c) : NULL;
+        if (cur != NULL && cur->gen == ctx->client_gen)
+            send_error(ctx->c, ctx->req_id, code, status == -2 ? "diagnostic timed out" : "helper unavailable");
+        free(ctx);
+        return;
+    }
+
+    elms_jtok_t tk[32];
+    const char *s = (const char *)resp;
+    int nt = elms_json_parse(s, n, tk, 32);
+    int vok = (nt >= 1) ? elms_json_get(s, tk, 0, "ok") : -1;
+    int ok_b = 0;
+    if (vok < 0 || elms_json_bool(s, tk, vok, &ok_b) != 0 || !ok_b) {
+        char ecode[32] = "failed", emsg[96] = "diagnostic failed";
+        int vc = (nt >= 1) ? elms_json_get(s, tk, 0, "code") : -1;
+        int vm = (nt >= 1) ? elms_json_get(s, tk, 0, "message") : -1;
+        if (vc >= 0) (void)elms_json_str(s, tk, vc, ecode, sizeof(ecode));
+        if (vm >= 0) (void)elms_json_str(s, tk, vm, emsg, sizeof(emsg));
+        if (a->audit != NULL)
+            (void)elms_audit_write(a->audit, 1, ctx->peer, ctx->who, "diag_run", aud_detail, ecode);
+        client_auth_t *cur = (ctx->c != NULL) ? elms_client_user(ctx->c) : NULL;
+        if (cur != NULL && cur->gen == ctx->client_gen)
+            send_error(ctx->c, ctx->req_id, ecode, emsg);
+        free(ctx);
+        return;
+    }
+
+    if (a->audit != NULL)
+        (void)elms_audit_write(a->audit, 1, ctx->peer, ctx->who, "diag_run", aud_detail, "ok");
+
+    client_auth_t *cur = (ctx->c != NULL) ? elms_client_user(ctx->c) : NULL;
+    if (cur != NULL && cur->gen == ctx->client_gen && n <= sizeof(g_resp)) {
+        memcpy(g_resp, resp, n);
+        elms_client_send(ctx->c, ctx->req_id, ELMS_MSG_RUN_DIAG, ELMS_FLAG_RESPONSE, g_resp, (uint32_t)n);
+    }
+    free(ctx);
+}
+
+static void h_diag(elms_agent_t *a, elms_client_t *c, const elms_msg_t *m)
+{
+    char dname[33];
+    const char *why = "bad request";
+    if (elms_req_diag((const char *)m->payload, m->payload_len, dname, &why) != 0) {
+        bad(c, m, why);
+        return;
+    }
+
+    const elms_diag_entry_t *ent = elms_diag_find(dname);
+    if (ent == NULL) {
+        send_error(c, m->request_id, "not_found", "unknown diagnostic");
+        return;
+    }
+
+    client_auth_t *ca = elms_client_user(c);
+    char who[96];
+    audit_who(who, sizeof(who), ca);
+
+    if (a->cfg.diag_enabled[0] == '\0' || !elms_diag_enabled(a->cfg.diag_enabled, dname)) {
+        if (a->audit != NULL)
+            (void)elms_audit_write(a->audit, 1, elms_client_peer(c), who, "diag_intent", dname, "disabled");
+        send_error(c, m->request_id, "disabled", "diagnostic not enabled");
+        return;
+    }
+
+    if ((ca ? (int)ca->role : 0) < ent->min_role) {
+        deny_role(a, c, m, ca, dname);
+        return;
+    }
+
+    if (a->diag_busy) {
+        send_error(c, m->request_id, "busy", "another diagnostic is already running");
+        return;
+    }
+
+    if (a->cfg.helper_sock[0] == '\0' || a->hcall == NULL) {
+        send_error(c, m->request_id, "unavailable", "helper unavailable");
+        return;
+    }
+
+    if (a->audit != NULL &&
+        elms_audit_write(a->audit, 1, elms_client_peer(c), who, "diag_intent", dname, "pending") != 0) {
+        send_error(c, m->request_id, "audit_failed", "audit log write failed; refusing diagnostic");
+        return;
+    }
+
+    diag_ctx_t *ctx = calloc(1, sizeof(*ctx));
+    if (ctx == NULL) {
+        send_error(c, m->request_id, "internal", "out of memory");
+        return;
+    }
+    ctx->a = a;
+    ctx->c = c;
+    ctx->client_gen = ca ? ca->gen : 0;
+    ctx->req_id = m->request_id;
+    ctx->start_ms = elms_now_ms();
+    snprintf(ctx->peer, sizeof(ctx->peer), "%s", elms_client_peer(c));
+    snprintf(ctx->who, sizeof(ctx->who), "%s", who);
+    snprintf(ctx->name, sizeof(ctx->name), "%s", dname);
+
+    char req[128];
+    elms_jw_t w;
+    elms_jw_init(&w, req, sizeof(req));
+    elms_jw_obj_begin(&w);
+    elms_jw_kstr(&w, "op", "diag");
+    elms_jw_kstr(&w, "name", dname);
+    elms_jw_obj_end(&w);
+    int rn = elms_jw_finish(&w);
+
+    a->diag_busy = 1;
+    if (rn <= 0 || elms_hcall_submit(a->hcall, req, (size_t)rn, (int)ent->timeout_ms + 2000, on_diag_done, ctx) != 0) {
+        a->diag_busy = 0;
+        free(ctx);
+        send_error(c, m->request_id, "busy", "helper queue full");
+    }
 }
 
 static void h_logs(elms_agent_t *a, elms_client_t *c, const elms_msg_t *m)
@@ -951,6 +1145,7 @@ static void on_message(elms_client_t *c, const elms_msg_t *m, void *arg)
     case ELMS_MSG_GET_LOGS:       h_logs(a, c, m);                 break;
     case ELMS_MSG_GET_HISTORY:    h_history(a, c, m);              break;
     case ELMS_MSG_GET_FAULTS:     h_faults(a, c, m);               break;
+    case ELMS_MSG_RUN_DIAG:       h_diag(a, c, m);                 break;
     default:
         send_error(c, m->request_id, "unknown_type", "message type not supported");
     }
@@ -965,6 +1160,7 @@ static void on_connect(elms_client_t *c, void *arg)
         ca->authed = (a->tokens.n == 0);
         ca->role = ca->authed ? ELMS_ROLE_ADMIN : ELMS_ROLE_NONE;
         ca->tok_idx = -1;
+        ca->gen = ++a->next_client_gen;
         elms_client_set_user(c, ca);
     }
     logf_(arg, "info", "agent", 0, "client %s connected", elms_client_peer(c));
@@ -1180,6 +1376,185 @@ static void on_netlink(int fd, uint32_t ev, void *arg)
         net_event(a, &evs[i]);
 }
 
+
+/* ---------------- Section 7.6: supervise tick & auto-recovery ---------------- */
+
+static int unit_is_rec(const elms_agent_t *a, const char *u)
+{
+    for (int i = 0; i < a->cfg.n_rec_units; i++)
+        if (strcmp(a->cfg.rec_unit[i], u) == 0)
+            return 1;
+    return 0;
+}
+
+static void on_rec_restart_done(int status, const uint8_t *resp, size_t n, void *arg)
+{
+    elms_agent_t *a = arg;
+    (void)resp; (void)n;
+    helper_reach_update(a, status);
+}
+
+static void handle_unit_state(elms_agent_t *a, int idx, const char *state, long long now)
+{
+    const char *unit = a->cfg.svc_name[idx];
+    int watched = (a->cfg.svc_allowed[idx] & ELMS_CFG_SVC_WATCH) != 0;
+    int is_rec = unit_is_rec(a, unit);
+    if (!watched && !is_rec)
+        return;
+
+    char fk[80];
+    snprintf(fk, sizeof(fk), "svc:%.60s", unit);
+
+    if (strcmp(state, "active") == 0) {
+        a->svc_fail_streak[idx] = 0;
+        a->rec_due_ms[idx] = 0;
+        a->rec_verify_ms[idx] = 0;
+        f_resolve(a, fk, "active");
+        if (a->rec != NULL && is_rec)
+            elms_rec_on_healthy(a->rec, unit, now);
+        return;
+    }
+
+    if (a->svc_fail_streak[idx] < 255)
+        a->svc_fail_streak[idx]++;
+
+    if (a->svc_fail_streak[idx] < 2 && a->rec_verify_ms[idx] == 0)
+        return;
+
+    char det[96];
+    snprintf(det, sizeof(det), "state %s", state);
+    f_raise(a, fk, "error", det);
+
+    if (a->rec != NULL && is_rec && a->rec_due_ms[idx] == 0 && a->rec_verify_ms[idx] == 0) {
+        elms_rec_decision_t dec = elms_rec_on_failure(a->rec, unit, now);
+        if (dec.action == ELMS_REC_RESTART_AT) {
+            a->rec_due_ms[idx] = dec.at_ms;
+            long long in_ms = dec.at_ms - now;
+            if (in_ms < 0) in_ms = 0;
+            snprintf(det, sizeof(det), "%s, restart %d of %d at +%llds",
+                     state, dec.attempt, a->cfg.rec_max_restarts, (in_ms + 500) / 1000);
+            (void)elms_fault_raise(a->faults, fk, ELMS_SEV_ERROR, det, now_s());
+        } else if (dec.action == ELMS_REC_GIVE_UP) {
+            (void)elms_fault_raise(a->faults, fk, ELMS_SEV_CRITICAL, "auto-recovery gave up", now_s());
+            (void)elms_fault_failed(a->faults, fk, "max_restarts reached", now_s());
+        }
+    }
+}
+
+static void on_status_poll_done(int status, const uint8_t *resp, size_t n, void *arg)
+{
+    elms_agent_t *a = arg;
+    a->status_inflight = 0;
+    helper_reach_update(a, status);
+    long long now = elms_now_ms();
+
+    if (status != 0 || resp == NULL || n == 0) {
+        if (status == -2)
+            a->status_timeouts++;
+        if (a->status_timeouts >= 2) {
+            for (int i = 0; i < a->cfg.n_services; i++)
+                handle_unit_state(a, i, "unknown", now);
+        }
+        return;
+    }
+    a->status_timeouts = 0;
+
+    elms_jtok_t tk[32];
+    const char *s = (const char *)resp;
+    int nt = elms_json_parse(s, n, tk, 32);
+    int vs = (nt >= 1) ? elms_json_get(s, tk, 0, "states") : -1;
+    if (vs < 0 || tk[vs].type != ELMS_JT_OBJ)
+        return;
+
+    for (int i = 0; i < a->cfg.n_services; i++) {
+        int vu = elms_json_get(s, tk, vs, a->cfg.svc_name[i]);
+        char st[32];
+        if (vu >= 0 && elms_json_str(s, tk, vu, st, sizeof(st)) == 0)
+            handle_unit_state(a, i, st, now);
+    }
+}
+
+static void submit_status_poll(elms_agent_t *a)
+{
+    if (a->hcall == NULL || a->status_inflight)
+        return;
+
+    char req[512];
+    elms_jw_t w;
+    elms_jw_init(&w, req, sizeof(req));
+    elms_jw_obj_begin(&w);
+    elms_jw_kstr(&w, "op", "status");
+    elms_jw_key(&w, "units");
+    elms_jw_arr_begin(&w);
+    int cnt = 0;
+    for (int i = 0; i < a->cfg.n_services; i++) {
+        if ((a->cfg.svc_allowed[i] & ELMS_CFG_SVC_WATCH) || unit_is_rec(a, a->cfg.svc_name[i])) {
+            elms_jw_str(&w, a->cfg.svc_name[i]);
+            cnt++;
+        }
+    }
+    elms_jw_arr_end(&w);
+    elms_jw_obj_end(&w);
+    int rn = elms_jw_finish(&w);
+
+    if (cnt > 0 && rn > 0 && elms_hcall_submit(a->hcall, req, (size_t)rn, 2500, on_status_poll_done, a) == 0)
+        a->status_inflight = 1;
+}
+
+static void on_supervise(int fd, uint32_t ev, void *arg)
+{
+    elms_agent_t *a = arg;
+    uint64_t exp;
+    (void)ev;
+    (void)read(fd, &exp, sizeof(exp));
+
+    long long now = elms_now_ms();
+    int need_verify = 0;
+
+    for (int i = 0; i < a->cfg.n_services; i++) {
+        if (a->rec_verify_ms[i] != 0 && now >= a->rec_verify_ms[i]) {
+            a->rec_verify_ms[i] = 0;
+            need_verify = 1;
+        }
+        if (a->rec_due_ms[i] != 0 && now >= a->rec_due_ms[i]) {
+            const char *unit = a->cfg.svc_name[i];
+            char fk[80], detail[96], req[256];
+            a->rec_due_ms[i] = 0;
+
+            snprintf(fk, sizeof(fk), "svc:%.60s", unit);
+            snprintf(detail, sizeof(detail), "restart %s", unit);
+
+            if (a->audit != NULL &&
+                elms_audit_write(a->audit, 1, "local", "recovery", "service_intent", detail, "pending") != 0)
+                continue;
+
+            elms_jw_t w;
+            elms_jw_init(&w, req, sizeof(req));
+            elms_jw_obj_begin(&w);
+            elms_jw_kstr(&w, "op", "service");
+            elms_jw_kstr(&w, "service", unit);
+            elms_jw_kstr(&w, "action", "restart");
+            elms_jw_obj_end(&w);
+            int rn = elms_jw_finish(&w);
+
+            if (rn > 0 && a->hcall != NULL &&
+                elms_hcall_submit(a->hcall, req, (size_t)rn, 17000, on_rec_restart_done, a) == 0) {
+                (void)elms_fault_recovering(a->faults, fk, "restart submitted", now_s());
+                if (a->rec != NULL)
+                    elms_rec_on_attempt(a->rec, unit, now);
+                a->rec_verify_ms[i] = now + 3000;
+                if (a->audit != NULL)
+                    (void)elms_audit_write(a->audit, 1, "local", "recovery", "recovery_restart", detail, "submitted");
+            }
+        }
+    }
+
+    if (--a->svc_poll_cd <= 0 || need_verify) {
+        a->svc_poll_cd = a->cfg.svc_poll_s > 0 ? a->cfg.svc_poll_s : 10;
+        submit_status_poll(a);
+    }
+}
+
 /* ---------------- lifecycle ---------------- */
 
 elms_agent_t *elms_agent_create(elms_loop_t *loop, const elms_config_t *cfg)
@@ -1193,7 +1568,7 @@ elms_agent_t *elms_agent_create(elms_loop_t *loop, const elms_config_t *cfg)
     a->cfg = *cfg;
     a->loop = loop;
     a->next_id = 1;
-    a->tfd = a->nlfd = -1;
+    a->tfd = a->nlfd = a->sup_tfd = -1;
     a->start_ms = elms_now_ms();
 
     if (elms_sys_init() != 0)
@@ -1293,6 +1668,43 @@ elms_agent_t *elms_agent_create(elms_loop_t *loop, const elms_config_t *cfg)
     if (a->tw == NULL)
         goto fail;
 
+    if (a->cfg.helper_sock[0] != '\0') {
+        a->hcall = elms_hcall_create(loop, a->cfg.helper_sock);
+        if (a->hcall == NULL)
+            goto fail;
+    }
+    if (a->cfg.n_rec_units > 0) {
+        elms_rec_cfg_t rcfg = {
+            .max_restarts = a->cfg.rec_max_restarts,
+            .window_s = (uint32_t)a->cfg.rec_window_s,
+            .backoff_ms = (uint32_t)a->cfg.rec_backoff_ms,
+            .backoff_max_ms = (uint32_t)a->cfg.rec_backoff_max_ms,
+            .stable_s = (uint32_t)a->cfg.rec_stable_s
+        };
+        const char *uptr[ELMS_CFG_MAX_REC];
+        for (int i = 0; i < a->cfg.n_rec_units; i++)
+            uptr[i] = a->cfg.rec_unit[i];
+        a->rec = elms_rec_create(&rcfg, uptr, a->cfg.n_rec_units);
+        if (a->rec == NULL)
+            goto fail;
+    }
+
+    a->sup_tfd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+    if (a->sup_tfd < 0)
+        goto fail;
+    {
+        struct itimerspec sits;
+        memset(&sits, 0, sizeof(sits));
+        sits.it_interval.tv_sec = 1;
+        sits.it_value.tv_sec = 1;
+        if (timerfd_settime(a->sup_tfd, 0, &sits, NULL) != 0)
+            goto fail;
+    }
+    a->svc_poll_cd = 1;
+    a->sup_tw = elms_loop_add(loop, a->sup_tfd, EPOLLIN, on_supervise, a);
+    if (a->sup_tw == NULL)
+        goto fail;
+
     logf_(a, "info", "agent", 1, "agent %s started as %s on port %d",
           ELMS_AGENT_VERSION, a->cfg.device_id, elms_server_port(a->srv));
     return a;
@@ -1310,6 +1722,10 @@ void elms_agent_destroy(elms_agent_t *a)
     a->srv = NULL;
     elms_tls_ctx_destroy(a->tls_ctx);
     elms_audit_close(a->audit);
+    if (a->sup_tw != NULL)
+        elms_loop_del(a->loop, a->sup_tw);
+    if (a->sup_tfd >= 0)
+        close(a->sup_tfd);
     if (a->tw != NULL)
         elms_loop_del(a->loop, a->tw);
     if (a->tfd >= 0)
@@ -1318,6 +1734,8 @@ void elms_agent_destroy(elms_agent_t *a)
         elms_loop_del(a->loop, a->nw);
     if (a->nlfd >= 0)
         close(a->nlfd);
+    elms_hcall_destroy(a->hcall);
+    elms_rec_destroy(a->rec);
     elms_faults_destroy(a->faults);
     elms_hist_destroy(a->hist);
     free(a);
