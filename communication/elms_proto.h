@@ -28,7 +28,10 @@ typedef enum {
     ELMS_MSG_ERROR,
     ELMS_MSG_PING,
     ELMS_MSG_PONG,
-    ELMS_MSG_TYPE_MAX = ELMS_MSG_PONG
+    ELMS_MSG_GET_HISTORY,
+    ELMS_MSG_GET_FAULTS,
+    ELMS_MSG_RUN_DIAG,
+    ELMS_MSG_TYPE_MAX = ELMS_MSG_RUN_DIAG
 } elms_msg_type_t;
 
 typedef enum {

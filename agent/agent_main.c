@@ -8,7 +8,11 @@
 #include <sys/signalfd.h>
 #include <unistd.h>
 
+#include <libgen.h>
+#include <sys/stat.h>
+
 #include "elms_agent.h"
+#include "elms_roles.h"
 
 static elms_loop_t g_loop;
 static elms_agent_t *g_agent;
@@ -72,9 +76,28 @@ int main(int argc, char *argv[])
         cfg.port = port;
     if (bind_ip != NULL)
         snprintf(cfg.bind_ip, sizeof(cfg.bind_ip), "%s", bind_ip);
+    if (path != NULL) {                         /* Section 7 checks, also run by --check */
+        char terr[160], dcopy[260];
+        struct stat dst;
+
+        if (cfg.token_file[0] != '\0') {
+            elms_tokens_t tt;
+            if (elms_tokens_load(cfg.token_file, &tt, terr, sizeof(terr)) != 0) {
+                fprintf(stderr, "config error: %s\n", terr);
+                return 1;
+            }
+        }
+        if (cfg.faults_state_file[0] != '\0') {
+            snprintf(dcopy, sizeof(dcopy), "%s", cfg.faults_state_file);
+            if (stat(dirname(dcopy), &dst) != 0 || !S_ISDIR(dst.st_mode)) {
+                fprintf(stderr, "config error: the directory of state_file does not exist\n");
+                return 1;
+            }
+        }
+    }
     if (check_only) {
-        printf("config ok: device %s, port %d, %d service rule(s)\n",
-               cfg.device_id, cfg.port, cfg.n_services);
+        printf("config ok: device %s, port %d, %d service rule(s), %d recovery unit(s)\n",
+               cfg.device_id, cfg.port, cfg.n_services, cfg.n_rec_units);
         return 0;
     }
 

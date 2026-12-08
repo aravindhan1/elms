@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 
 #include "elms_config.h"
+#include "elms_diag.h"
 
 #include <arpa/inet.h>
 #include <ctype.h>
@@ -50,6 +51,15 @@ void elms_config_defaults(elms_config_t *c)
     c->disk_crit = 90;
     c->alert_samples = 5;
     c->auth_timeout_ms = 5000;
+    c->svc_poll_s = 10;
+    c->hist_samples = 3600;
+    snprintf(c->faults_state_file, sizeof(c->faults_state_file), "/var/lib/elms/faults.jsonl");
+    c->faults_max_kb = 256;
+    c->rec_max_restarts = 3;
+    c->rec_window_s = 300;
+    c->rec_backoff_ms = 1000;
+    c->rec_backoff_max_ms = 30000;
+    c->rec_stable_s = 60;
 }
 
 static char *trim(char *s)
@@ -122,7 +132,19 @@ static int valid_mount(const char *s)
     return 1;
 }
 
-enum { S_NONE, S_AGENT, S_THRESH, S_DISKS, S_SERVICES, S_SECURITY, S_TLS };
+static int valid_path(const char *s)
+{
+    size_t n = strlen(s);
+    if (n < 2 || n > 200 || s[0] != '/')
+        return 0;
+    for (; *s != '\0'; s++)
+        if ((unsigned char)*s < 0x20 || (unsigned char)*s >= 0x7F)
+            return 0;
+    return 1;
+}
+
+enum { S_NONE, S_AGENT, S_THRESH, S_DISKS, S_SERVICES, S_SECURITY, S_TLS,
+       S_HISTORY, S_FAULTS, S_RECOVERY, S_DIAG };
 
 #define NUM(field, lo, hi) \
     do { \
@@ -141,7 +163,7 @@ enum { S_NONE, S_AGENT, S_THRESH, S_DISKS, S_SERVICES, S_SECURITY, S_TLS };
 
 int elms_config_parse(const char *text, elms_config_t *c, char *err, size_t errlen)
 {
-    int sec = S_NONE, lineno = 0;
+    int sec = S_NONE, lineno = 0, rec_line = 0;
     const char *p = text;
 
     elms_config_defaults(c);
@@ -176,6 +198,10 @@ int elms_config_parse(const char *text, elms_config_t *c, char *err, size_t errl
             else if (strcmp(name, "services") == 0)   sec = S_SERVICES;
             else if (strcmp(name, "security") == 0)   sec = S_SECURITY;
             else if (strcmp(name, "tls") == 0)        sec = S_TLS;
+            else if (strcmp(name, "history") == 0)    sec = S_HISTORY;
+            else if (strcmp(name, "faults") == 0)     sec = S_FAULTS;
+            else if (strcmp(name, "recovery") == 0)   sec = S_RECOVERY;
+            else if (strcmp(name, "diag") == 0)       sec = S_DIAG;
             else return fail(err, errlen, lineno, "unknown section '%s'", name);
             continue;
         }
@@ -206,6 +232,7 @@ int elms_config_parse(const char *text, elms_config_t *c, char *err, size_t errl
             else if (strcmp(key, "sample_interval_ms") == 0) NUM(sample_ms, 100, 60000);
             else if (strcmp(key, "idle_timeout_ms") == 0)    NUM(idle_timeout_ms, 0, 3600000);
             else if (strcmp(key, "max_clients") == 0)        NUM(max_clients, 1, 64);
+            else if (strcmp(key, "svc_poll_s") == 0)         NUM(svc_poll_s, 2, 300);
             else return fail(err, errlen, lineno, "unknown key '%s'", key);
         } else if (sec == S_THRESH) {
             if      (strcmp(key, "cpu_warn") == 0)      PCT(cpu_warn);
@@ -253,7 +280,8 @@ int elms_config_parse(const char *text, elms_config_t *c, char *err, size_t errl
                 else if (strcmp(v, "start") == 0)   bits |= ELMS_CFG_SVC_START;
                 else if (strcmp(v, "stop") == 0)    bits |= ELMS_CFG_SVC_STOP;
                 else if (strcmp(v, "restart") == 0) bits |= ELMS_CFG_SVC_RESTART;
-                else return fail(err, errlen, lineno, "unknown verb '%s' (use status, start, stop, restart)", v);
+                else if (strcmp(v, "watch") == 0)   bits |= ELMS_CFG_SVC_WATCH;
+                else return fail(err, errlen, lineno, "unknown verb '%s' (use status, start, stop, restart, watch)", v);
             }
             if (!any)
                 return fail(err, errlen, lineno, "list at least 'status'");
@@ -279,12 +307,72 @@ int elms_config_parse(const char *text, elms_config_t *c, char *err, size_t errl
                 snprintf(c->auth_token, sizeof(c->auth_token), "%s", val);
             } else if (strcmp(key, "auth_timeout_ms") == 0) {
                 NUM(auth_timeout_ms, 100, 60000);
+            } else if (strcmp(key, "token_file") == 0) {
+                if (!valid_path(val))
+                    return fail(err, errlen, lineno, "token_file must be an absolute path");
+                snprintf(c->token_file, sizeof(c->token_file), "%s", val);
             } else if (strcmp(key, "audit_log") == 0) {
                 snprintf(c->audit_log, sizeof(c->audit_log), "%s", val);
             } else if (strcmp(key, "helper_sock") == 0) {
                 snprintf(c->helper_sock, sizeof(c->helper_sock), "%s", val);
             } else {
                 return fail(err, errlen, lineno, "unknown key '%s'", key);
+            }
+        } else if (sec == S_HISTORY) {
+            if (strcmp(key, "samples") == 0)      NUM(hist_samples, 600, 86400);
+            else return fail(err, errlen, lineno, "unknown key '%s'", key);
+        } else if (sec == S_FAULTS) {
+            if (strcmp(key, "state_file") == 0) {
+                if (!valid_path(val))
+                    return fail(err, errlen, lineno, "state_file must be an absolute path");
+                snprintf(c->faults_state_file, sizeof(c->faults_state_file), "%s", val);
+            }
+            else if (strcmp(key, "max_file_kb") == 0) NUM(faults_max_kb, 16, 4096);
+            else return fail(err, errlen, lineno, "unknown key '%s'", key);
+        } else if (sec == S_RECOVERY) {
+            if (strcmp(key, "auto_restart") == 0) {
+                char *save, *tok;
+
+                c->n_rec_units = 0;
+                rec_line = lineno;
+                for (tok = strtok_r(val, ",", &save); tok != NULL; tok = strtok_r(NULL, ",", &save)) {
+                    char *u = trim(tok);
+                    if (*u == '\0')
+                        continue;
+                    if (!valid_service(u))
+                        return fail(err, errlen, lineno, "bad service name '%s'", u);
+                    if (c->n_rec_units >= ELMS_CFG_MAX_REC)
+                        return fail(err, errlen, lineno, "too many recovery units (max %d)", ELMS_CFG_MAX_REC);
+                    snprintf(c->rec_unit[c->n_rec_units++], sizeof(c->rec_unit[0]), "%s", u);
+                }
+            }
+            else if (strcmp(key, "max_restarts") == 0)    NUM(rec_max_restarts, 1, 20);
+            else if (strcmp(key, "window_s") == 0)        NUM(rec_window_s, 10, 86400);
+            else if (strcmp(key, "backoff_ms") == 0)      NUM(rec_backoff_ms, 100, 60000);
+            else if (strcmp(key, "backoff_max_ms") == 0)  NUM(rec_backoff_max_ms, 100, 600000);
+            else if (strcmp(key, "stable_s") == 0)        NUM(rec_stable_s, 5, 3600);
+            else return fail(err, errlen, lineno, "unknown key '%s'", key);
+        } else if (sec == S_DIAG) {
+            char *save, *tok;
+            size_t o = 0;
+
+            if (strcmp(key, "enabled") != 0)
+                return fail(err, errlen, lineno, "unknown key '%s'", key);
+            c->diag_enabled[0] = '\0';
+            for (tok = strtok_r(val, ",", &save); tok != NULL; tok = strtok_r(NULL, ",", &save)) {
+                char *nm = trim(tok);
+                size_t l = strlen(nm);
+                if (l == 0)
+                    continue;
+                if (elms_diag_find(nm) == NULL)
+                    return fail(err, errlen, lineno, "unknown diagnostic '%s'", nm);
+                if (o + l + 2 > sizeof(c->diag_enabled))
+                    return fail(err, errlen, lineno, "diagnostic list too long");
+                if (o > 0)
+                    c->diag_enabled[o++] = ',';
+                memcpy(c->diag_enabled + o, nm, l);
+                o += l;
+                c->diag_enabled[o] = '\0';
             }
         } else {                                /* S_TLS */
             if (strcmp(key, "enabled") == 0) {
@@ -305,6 +393,21 @@ int elms_config_parse(const char *text, elms_config_t *c, char *err, size_t errl
                 return fail(err, errlen, lineno, "unknown key '%s'", key);
             }
         }
+    }
+    if (c->token_file[0] != '\0' && c->auth_token[0] != '\0')
+        return fail(err, errlen, 0, "token_file and auth_token cannot both be set");
+    if (c->rec_backoff_max_ms < c->rec_backoff_ms)
+        return fail(err, errlen, 0, "backoff_max_ms must be at least backoff_ms");
+    for (int i = 0; i < c->n_rec_units; i++) {
+        int j;
+
+        for (j = 0; j < c->n_services; j++)
+            if (strcmp(c->svc_name[j], c->rec_unit[i]) == 0)
+                break;
+        if (j == c->n_services)
+            return fail(err, errlen, rec_line, "recovery unit '%s' is not listed in [services]", c->rec_unit[i]);
+        if (!(c->svc_allowed[j] & ELMS_CFG_SVC_RESTART))
+            return fail(err, errlen, rec_line, "recovery unit '%s' needs the restart verb in [services]", c->rec_unit[i]);
     }
     return 0;
 }
