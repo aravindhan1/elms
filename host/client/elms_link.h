@@ -7,7 +7,6 @@
 #include "elms_conn.h"
 #include "elms_proto.h"
 #include "elms_tls.h"
-#include "elms_tls.h"
 
 #define ELMS_LINK_OK         0
 #define ELMS_LINK_ERR       (-1)    /* bad argument, or a connect attempt failed */

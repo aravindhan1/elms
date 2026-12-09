@@ -11,4 +11,4 @@ awk '
             }
         }
     }
-}' "$ROOT/controller/elms-cli.c" > "$ROOT/tests/integration/rc.sh"
+}' "$ROOT/host/cli/elms_rc.h" > "$ROOT/tests/integration/rc.sh"

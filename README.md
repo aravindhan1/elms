@@ -134,49 +134,45 @@ Blocking or slow work (for example service restarts) is handed to a small worker
 
 ```
 ELMS/
-├── agent/                  # elms-agent daemon
-│   ├── main.c
-│   ├── agent.c
-│   └── agent.h
-├── controller/             # elms-cli
-│   ├── main.c
-│   └── cli.c
-├── core/
-│   ├── system/             # libelms_system  (CPU, RAM, disk, uptime)
-│   ├── network/            # libelms_network (Netlink, ioctl)
-│   ├── process/            # libelms_process (fork/exec/waitpid, /proc)
-│   ├── diagnostics/        # fault detection, severity, recovery
-│   └── service/            # systemd-backed service control
-├── communication/          # libelms_comm
-│   ├── tcp_server.c
-│   ├── tcp_client.c
-│   ├── protocol.c
-│   ├── message.c
-│   └── tls.c
-├── ipc/
-│   ├── unix_socket.c       # agent <-> privileged helper
-│   └── shared_memory.c
-├── dashboard/              # Phase 2 web UI (REST + WebSocket gateway)
-├── kernel/
-│   └── experimental_module/  # optional advanced exercise
-├── buildroot/
-│   └── configs/
-├── systemd/
-│   └── elms-agent.service
-├── tests/
-│   ├── unit/
-│   ├── integration/
-│   └── stress/
-├── scripts/
-├── docs/
-│   ├── architecture.md
-│   ├── protocol.md
-│   └── installation.md
-├── Makefile
+├── device/                             # Deployable target-device binaries, libs & packaging
+│   ├── agent/                          # elms-agent daemon (main, config, audit, hcall)
+│   ├── helper/                         # elms-helper privileged daemon (SO_PEERCRED, systemctl/diag)
+│   ├── server/                         # Device-side epoll loop & TCP/TLS server (libelms_server)
+│   ├── core/                           # Device-side monitoring, control, fault & security modules
+│   │   ├── auth/                       # Constant-time token verification & generation
+│   │   ├── fault/                      # Fault lifecycle state machine & JSONL persistence
+│   │   ├── history/                    # Metric ring buffer & downsampling
+│   │   ├── mgmt/                       # Request validators (history, faults, diag)
+│   │   ├── network/                    # libelms_network (Netlink, interface stats)
+│   │   ├── notify/                     # systemd sd_notify & watchdog helper
+│   │   ├── process/                    # libelms_process (/proc walker, supervisor)
+│   │   ├── recovery/                   # Auto-restart backoff & stability tracker
+│   │   ├── roles/                      # RBAC roles & token file parser/reconciler
+│   │   ├── service/                    # Allowlisted systemctl control
+│   │   └── system/                     # libelms_system (CPU, RAM, disk, uptime, temp)
+│   └── deploy/                         # Device config, systemd units, logrotate & install scripts
+├── host/                               # Operator workstation software (controller laptop)
+│   ├── cli/                            # elms-cli & fleet.conf parser
+│   ├── client/                         # Host-side connection manager (elms_link)
+│   ├── ssh/                            # Interactive SSH session launcher & audit logger
+│   ├── tui/                            # elms-fleet-tui.py live curses fleet monitor
+│   └── scripts/                        # Host fleet deployment & QEMU ARM64 lab scripts
+├── shared/                             # Wire protocol & utilities shared by device/ and host/
+│   ├── proto/                          # Frame layout (0xE1), encode/decode, CRC-32
+│   ├── transport/                      # Buffered socket/TLS I/O & monotonic clock
+│   ├── json/                           # Zero-alloc bounded JSON writer & parser
+│   ├── diag/                           # Allowlisted diagnostic command catalog
+│   └── util/                           # Duration string parser
+├── tools/                              # Standalone debug & probing utilities
+├── tests/                              # Unit, integration, stress & libFuzzer suites
+├── scripts/                            # Build, test, Valgrind, cert-gen & CI scripts
+├── docs/                               # Protocol, payload, exit-code specs & evidence
+├── experiments/                        # Early Linux system-programming prototypes
+├── Makefile                            # Modular build (`make device`, `make host`, `make all`)
 └── README.md
 ```
 
-Each library in `core/` and `communication/` builds as a standalone static library and can be tested independently.
+Each library in `device/`, `host/`, and `shared/` builds as a standalone static library with strict compile-time include boundaries.
 
 ## 6. Modules in Detail
 
@@ -232,7 +228,7 @@ int elms_sys_disk_usage(const char *mount, elms_disk_t *out);
 
 > ELMS does **not** replace systemd or implement an init system. It orchestrates existing facilities.
 
-### Module 4: Communication Engine (`libelms_comm.a`)
+### Module 4: Communication Engine (`shared/proto`, `shared/transport`, `device/server`, `host/client`)
 
 - TCP server and client over non-blocking sockets
 - `epoll`-based event loop, edge or level triggered
@@ -242,7 +238,7 @@ int elms_sys_disk_usage(const char *mount, elms_disk_t *out);
 - Multiple simultaneous controllers
 - TLS via OpenSSL (Stage 7)
 
-### Module 5: Diagnostics and Fault Management (`core/diagnostics`)
+### Module 5: Diagnostics and Fault Management (`device/core/fault`, `device/core/recovery`, `shared/diag`)
 
 Fault lifecycle implemented as a state machine:
 
@@ -327,20 +323,20 @@ make test       # runs unit tests
 ### Cross-compile for Raspberry Pi 4
 
 ```bash
-make CROSS_COMPILE=aarch64-linux-gnu- agent
-scp build/aarch64/elms-agent pi@<pi-ip>:/tmp/
+make CROSS_COMPILE=aarch64-linux-gnu- BUILD=build-arm64 device
+scp build-arm64/elms-agent build-arm64/elms-helper pi@<pi-ip>:/tmp/
 ```
 
 ### Install the agent as a service (on the Pi)
 
 ```bash
 sudo install -m 0755 /tmp/elms-agent /usr/local/bin/elms-agent
-sudo install -m 0644 systemd/elms-agent.service /etc/systemd/system/
+sudo install -m 0644 device/deploy/systemd/elms-agent.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now elms-agent
 ```
 
-Example `systemd/elms-agent.service`:
+Example `device/deploy/systemd/elms-agent.service`:
 
 ```ini
 [Unit]

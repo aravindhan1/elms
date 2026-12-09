@@ -46,7 +46,7 @@ vm_start() {
     local i="$1" D="$ROOT/node$1" MAC
     MAC=$(printf '52:54:00:12:34:%02x' "$i")
     if [ ! -f "$D/disk.qcow2" ] || [ ! -f "$D/seed.iso" ]; then
-        bad "node$i has no disk. First-time setup needed: run ~/elms-arm64-vms/boot-vms.sh once, then scripts/deploy-elms-vms.sh"
+        bad "node$i has no disk. First-time setup needed: run ~/elms-arm64-vms/boot-vms.sh once, then host/scripts/deploy-elms-vms.sh"
         return 1
     fi
     if vm_running "$i"; then ok "node$i already running"; return 0; fi
